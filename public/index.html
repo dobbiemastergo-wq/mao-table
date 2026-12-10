@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1b120c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Mao table</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="landing" class="screen">
+  <div class="panel">
+    <div class="logo"><span class="lc">M</span><span class="lc red">A</span><span class="lc">O</span></div>
+    <p class="sub">A card table for a game with secret rules</p>
+    <label class="field">Your name
+      <input id="nameIn" maxlength="20" autocomplete="nickname" placeholder="e.g. Sam">
+    </label>
+    <div id="createBox">
+      <button id="createBtn" class="btn primary">Create a new table</button>
+      <div class="or"><span>or join a table</span></div>
+      <div class="row">
+        <input id="codeIn" maxlength="40" placeholder="Room code or link" autocapitalize="characters" autocomplete="off">
+        <button id="joinBtn" class="btn">Join</button>
+      </div>
+    </div>
+    <div id="joinBox" hidden>
+      <button id="joinRoomBtn" class="btn primary">Join table</button>
+      <a href="/" class="small-link">or create your own table</a>
+    </div>
+    <div class="err" id="landErr"></div>
+  </div>
+</div>
+
+<div id="msg" class="screen" hidden>
+  <div class="panel">
+    <div class="spinner" id="msgSpin"></div>
+    <h2 id="msgTitle"></h2>
+    <p id="msgText"></p>
+    <button id="msgBtn" class="btn primary" hidden></button>
+  </div>
+</div>
+
+<div id="game" hidden>
+  <div id="stage">
+    <div id="world">
+      <div id="rim"><div id="felt"><div id="feltMark">Mao</div></div></div>
+      <svg id="areas" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div id="ents"></div>
+    </div>
+    <div id="labels"></div>
+  </div>
+  <div id="hudL" class="hud">
+    <span class="code" id="roomCode"></span>
+    <button id="copyBtn" class="hbtn" title="Copy invite link">Invite</button>
+  </div>
+  <div id="hudR" class="hud">
+    <button id="restartBtn" class="hbtn" title="Restart the round">&#8635; Restart</button>
+  </div>
+  <div id="banner" hidden>Reconnecting&hellip;</div>
+  <div id="toast" hidden></div>
+  <div id="confirm" hidden>
+    <div class="panel small">
+      <h2>Restart the round?</h2>
+      <p>All cards are collected, shuffled and 7 are dealt to everyone at the table.</p>
+      <div class="row center">
+        <button id="cancelRestart" class="btn">Cancel</button>
+        <button id="doRestart" class="btn primary">Restart</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
