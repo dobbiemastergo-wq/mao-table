@@ -366,9 +366,15 @@
     $('banner').hidden = true;
   }
   function onUpdate(m) {
+    const shufPile = m.e.find((s) => s.k === 'p' && s.s);
     for (const s of m.e) {
       let e = ents.get(s.id);
-      if (!e) { e = makeEnt(s); continue; }
+      if (!e) {
+        e = makeEnt(s);
+        const from = shufPile && ents.get(shufPile.id); // the top card lifted off a pile being shuffled slides out of it
+        if (from && from !== e && from.disp) e.disp = Object.assign({}, from.disp);
+        continue;
+      }
       if (e.local && s.h === me) { e.s = s; refresh(e); continue; } // I'm dragging it: keep my own position
       if (e.local) { e.local = null; }
       if (s.h !== me) e.shufLocal = false;

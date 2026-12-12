@@ -108,20 +108,27 @@ async function join(code, name) { const c = client(name); await c.open; c.send({
   ok(B.ents.get(disc.id).v === play.v && B.ents.get(disc.id).n === 2, 'played onto discard face up for everyone: ' + play.v);
   ok(!B.ents.has(play.id), 'card merged into stack');
 
-  console.log('Hold-to-shuffle');
+  console.log('Hold-to-shuffle (top card comes off, keeps its facing)');
   mark = [A, B, C].map((c) => c.msgs.length);
-  B.send({ t: 'sh', id: disc.id, on: 1 }); await sleep(60);
-  ok(A.ents.get(disc.id).v === null && A.ents.get(disc.id).s === B.id, 'shuffle start: stack face down, everyone sees who shuffles');
+  const discN = A.ents.get(disc.id).n, before = new Set(A.ents.keys());
+  B.send({ t: 'sh', id: disc.id, on: 1 }); await sleep(80);
+  const lifted = [...A.ents.values()].find((e) => e.k === 'p' && !before.has(e.id));
+  ok(lifted && lifted.n === 1 && lifted.v === play.v, 'face-up top card lifted off and still face up beside the pile (' + (lifted && lifted.v) + ')');
+  ok(lifted && Math.hypot(lifted.x - disc.x, lifted.y - disc.y) > 100, 'lifted card lies next to the pile, not on it');
+  ok(A.ents.get(disc.id).v === null && A.ents.get(disc.id).n === discN - 1 && A.ents.get(disc.id).s === B.id, 'rest of the stack turned face down, everyone sees who shuffles');
   A.send({ t: 'take', pile: disc.id, tmp: 'x' }); await sleep(50);
   ok(A.last('deny') && A.last('deny').tmp === 'x', 'stack being shuffled is held by the shuffler');
   B.send({ t: 'sh', id: disc.id, on: 0 }); await sleep(60);
-  ok(A.ents.get(disc.id).s === null && A.ents.get(disc.id).v === null, 'shuffle end: still face down');
-  ok([A, B, C].every((c, i) => seenValues(c, mark[i]).length === 0), 'no values in any message during/after shuffle');
-  // top card stays on top: take it and drop it into Ann's area, compare with the played card
-  A.send({ t: 'take', pile: disc.id, tmp: 'y' }); await sleep(60);
-  const topId = A.last('took').id;
-  A.send({ t: 'drop', id: topId, x: 0, y: 840 }); await sleep(60);
-  ok(A.ents.get(topId).v === play.v, 'top card stayed on top through the shuffle (' + A.ents.get(topId).v + ')');
+  ok(A.ents.get(disc.id).s === null && A.ents.get(disc.id).v === null, 'shuffle end: shuffled stack still face down');
+  ok([A, B, C].every((c, i) => seenValues(c, mark[i]).every((e) => e.v === play.v)), 'only the already-visible top card value appears in messages');
+  // a face-down top card stays face down
+  mark = [A, B, C].map((c) => c.msgs.length);
+  const deckN = A.ents.get(deck.id).n, before2 = new Set(A.ents.keys());
+  C.send({ t: 'sh', id: deck.id, on: 1 }); await sleep(80);
+  const lifted2 = [...A.ents.values()].find((e) => e.k === 'p' && !before2.has(e.id));
+  ok(lifted2 && lifted2.v === null && A.ents.get(deck.id).n === deckN - 1, 'face-down top card lifted off and stays face down');
+  C.send({ t: 'sh', id: deck.id, on: 0 }); await sleep(60);
+  ok([A, B, C].every((c, i) => seenValues(c, mark[i]).length === 0), 'no values in any message when shuffling a face-down stack');
 
   console.log('Leave and rejoin');
   const bTok = B.token, bCards = mine(B).map((e) => e.id).sort().join();

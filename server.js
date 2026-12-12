@@ -226,7 +226,7 @@ function dropEnt(room, p, e, x, y, onto) {
 }
 
 function finishShuffle(room, e) {
-  shuffleRange(e.cards, 0, e.cards.length - 1); // the top card stays on top
+  shuffleRange(e.cards, 0, e.cards.length); // the top card was already taken off when the shuffle started
   e.held = null; e.shuf = null;
   emit(room, [e]);
 }
@@ -313,9 +313,15 @@ function handle(ws, m) {
       if (!e || e.kind !== 'p') return send(p, { t: 'deny', id: m.id });
       if (m.on) {
         if (e.held || e.cards.length < 2) return send(p, { t: 'deny', id: m.id });
+        // The top card comes off the pile, keeps the way it is facing, and is laid beside it
+        // (to the shuffler's right). Everything under it turns face down and gets shuffled.
+        const top = e.cards.pop();
+        const [ox, oy] = rot(135, 0, phi(seatIndex(room, p.id), room.players.length));
+        const [tx, ty] = clampTable(e.x + ox, e.y + oy);
+        const side = addPile(room, tx, ty, [top]);
         e.held = p.id; e.shuf = p.id; e.z = room.z++;
-        for (const c of e.cards) c.up = false; // the whole stack turns face down
-        emit(room, [e]);
+        for (const c of e.cards) c.up = false;
+        emit(room, [e, side]);
       } else if (e.shuf === p.id) finishShuffle(room, e);
       break;
     }
