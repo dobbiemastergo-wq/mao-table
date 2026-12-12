@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1b120c">
+<meta name="theme-color" content="#140d08">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="A shared card table for playing Mao with friends.">
 <title>Mao table</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
@@ -12,16 +14,21 @@
 <body>
 <div id="landing" class="screen">
   <div class="panel">
-    <div class="logo"><span class="lc">M</span><span class="lc red">A</span><span class="lc">O</span></div>
-    <p class="sub">A card table for a game with secret rules</p>
+    <div class="logo" aria-hidden="true">
+      <div class="lc"><b>M</b><i>&#9824;&#xFE0E;</i></div>
+      <div class="lc red"><b>A</b><i>&#9829;&#xFE0E;</i></div>
+      <div class="lc"><b>O</b><i>&#9827;&#xFE0E;</i></div>
+    </div>
+    <h1>Mao</h1>
+    <p class="sub">A shared card table. No rules, no buttons.<br>Just the cards, and whatever the winner decides.</p>
     <label class="field">Your name
-      <input id="nameIn" maxlength="20" autocomplete="nickname" placeholder="e.g. Sam">
+      <input id="nameIn" maxlength="20" autocomplete="nickname" placeholder="e.g. Sam" enterkeyhint="go">
     </label>
     <div id="createBox">
       <button id="createBtn" class="btn primary">Create a new table</button>
       <div class="or"><span>or join a table</span></div>
       <div class="row">
-        <input id="codeIn" maxlength="40" placeholder="Room code or link" autocapitalize="characters" autocomplete="off">
+        <input id="codeIn" maxlength="60" placeholder="Room code or link" autocapitalize="characters" autocomplete="off" enterkeyhint="go">
         <button id="joinBtn" class="btn">Join</button>
       </div>
     </div>
@@ -29,7 +36,7 @@
       <button id="joinRoomBtn" class="btn primary">Join table</button>
       <a href="/" class="small-link">or create your own table</a>
     </div>
-    <div class="err" id="landErr"></div>
+    <div class="err" id="landErr" role="alert"></div>
   </div>
 </div>
 
@@ -52,22 +59,43 @@
     <div id="labels"></div>
   </div>
   <div id="hudL" class="hud">
-    <span class="code" id="roomCode"></span>
-    <button id="copyBtn" class="hbtn" title="Copy invite link">Invite</button>
+    <span class="code" id="roomCode" title="Room code"></span>
+    <button id="copyBtn" class="hbtn" title="Copy the invite link">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg><span>Invite</span>
+    </button>
   </div>
   <div id="hudR" class="hud">
-    <button id="restartBtn" class="hbtn" title="Restart the round">&#8635; Restart</button>
+    <button id="helpBtn" class="hbtn icon" title="How to move the cards" aria-label="How to move the cards">?</button>
+    <button id="restartBtn" class="hbtn" title="Restart the round">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>Restart</span>
+    </button>
   </div>
-  <div id="banner" hidden>Reconnecting&hellip;</div>
-  <div id="toast" hidden></div>
-  <div id="confirm" hidden>
+  <div id="banner" hidden><span class="dotpulse"></span>Reconnecting&hellip;</div>
+  <div id="toasts" aria-live="polite"></div>
+
+  <div id="confirm" class="overlay" hidden>
     <div class="panel small">
       <h2>Restart the round?</h2>
-      <p>All cards are collected, shuffled and 7 are dealt to everyone at the table.</p>
+      <p>Every card is collected and shuffled, and everyone at the table gets 7 new cards. Players who are away lose their seat.</p>
       <div class="row center">
         <button id="cancelRestart" class="btn">Cancel</button>
         <button id="doRestart" class="btn primary">Restart</button>
       </div>
+    </div>
+  </div>
+
+  <div id="help" class="overlay" hidden>
+    <div class="panel help">
+      <h2>Moving the cards</h2>
+      <p class="hint">Everything works like a real table. Nothing is automatic except shuffling and restarting.</p>
+      <ul class="moves">
+        <li><span class="g"><b class="m">Drag</b><b class="t">Drag one finger</b></span><span>Take the top card of a stack, or move a card</span></li>
+        <li><span class="g"><b class="m">Right-drag</b><b class="t">Drag two fingers</b></span><span>Move a whole stack</span></li>
+        <li><span class="g"><b class="m">Press &amp; hold</b><b class="t">Press &amp; hold</b></span><span>Shuffle a stack for as long as you hold. The top card comes off, facing the same way.</span></li>
+        <li><span class="g"><b class="m">Wheel</b><b class="t">Pinch</b></span><span>Zoom in on the table. Double-tap empty felt to zoom back out.</span></li>
+      </ul>
+      <p class="hint small">Cards in your coloured area are your hand: only you see their faces and only you can touch them. Drop cards for someone else on the felt in front of their area.</p>
+      <button id="helpClose" class="btn primary">Got it</button>
     </div>
   </div>
 </div>

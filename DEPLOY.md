@@ -72,3 +72,4 @@ Render (the free hosting) reads the code from GitHub. GitHub is just the storage
 | Shuffle a stack (the top card comes off and lies next to it, facing the same way; everything under it turns face down and is shuffled) | press and **hold** the left button on it | press and **hold** one finger on it |
 | Zoom / move the view | mouse wheel, drag on empty table | pinch / drag on empty table, double-tap to reset |
 | New round (collect, shuffle, deal 7 each) | **Restart** (top right) | same |
+| Show these controls again | **?** (top right) | same |

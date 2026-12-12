@@ -41,8 +41,11 @@
     show('msg');
   }
   function toast(t) {
-    const el = $('toast'); el.textContent = t; el.hidden = false;
-    clearTimeout(toast.tm); toast.tm = setTimeout(() => { el.hidden = true; }, 2200);
+    const box = $('toasts');
+    const el = document.createElement('div'); el.className = 'toast'; el.textContent = t;
+    box.appendChild(el);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 2600);
   }
 
   // ---------- networking ----------
@@ -83,6 +86,7 @@
   window.addEventListener('online', () => { if (intent && !stopped && !ws) connect(); });
 
   function onMsg(m) {
+    kick();
     switch (m.t) {
       case 'welcome':
         clearTimeout(wakeTimer);
@@ -92,6 +96,7 @@
         if (location.pathname !== '/r/' + m.room) history.replaceState(null, '', '/r/' + m.room + location.search);
         $('roomCode').textContent = m.room; $('banner').hidden = true;
         show('game'); resize();
+        if (!store.get('seenHelp')) showHelp(true);
         break;
       case 'snap': onSnap(m); break;
       case 'pl': setPlayers(m.players); break;
@@ -156,12 +161,29 @@
     catch (_) { window.prompt('Share this link with your friends:', url); }
   };
   $('restartBtn').onclick = () => { $('confirm').hidden = false; };
+  const touchy = matchMedia('(pointer: coarse)').matches;
+  document.body.classList.toggle('touch', touchy);
+  function showHelp(on) { $('help').hidden = !on; if (!on) store.set('seenHelp', '1'); }
+  $('helpBtn').onclick = () => showHelp(true);
+  $('helpClose').onclick = () => showHelp(false);
+  $('help').addEventListener('click', (e) => { if (e.target === $('help')) showHelp(false); });
+  $('confirm').addEventListener('click', (e) => { if (e.target === $('confirm')) $('confirm').hidden = true; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { showHelp(false); $('confirm').hidden = true; } });
   $('cancelRestart').onclick = () => { $('confirm').hidden = true; };
   $('doRestart').onclick = () => { $('confirm').hidden = true; sendMsg({ t: 'restart' }); };
-  for (const id of ['hudL', 'hudR', 'confirm']) $(id).addEventListener('pointerdown', (e) => e.stopPropagation());
+  for (const id of ['hudL', 'hudR', 'confirm', 'help']) $(id).addEventListener('pointerdown', (e) => e.stopPropagation());
 
   // ---------- players & seats ----------
   function setPlayers(list) {
+    if (players.length && seatAng.size) {
+      for (const p of list) {
+        const old = players.find((q) => q.id === p.id);
+        if (p.id === me) continue;
+        if (!old) toast(`${p.name} sat down at the table`);
+        else if (old.on && !p.on) toast(`${p.name} is away`);
+        else if (!old.on && p.on) toast(`${p.name} is back`);
+      }
+    }
     players = list;
     const n = players.length;
     const first = seatAng.size === 0;
@@ -207,6 +229,7 @@
     clampPan(); applyZoom();
     updateWarp();
     for (const e of ents.values()) e.snapNext = true;
+    kick();
   }
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 200));
@@ -264,7 +287,7 @@
     V.panX = clamp(V.panX, V.W - V.W * V.zoom, 0);
     V.panY = clamp(V.panY, V.H - V.H * V.zoom, 0);
   }
-  function applyZoom() { world.style.transform = `translate3d(${V.panX}px,${V.panY}px,0) scale(${V.zoom})`; }
+  function applyZoom() { kick(); world.style.transform = `translate3d(${V.panX}px,${V.panY}px,0) scale(${V.zoom})`; }
   function zoomAt(sx, sy, z) {
     const [bx, by] = screenToBase(sx, sy);
     V.zoom = clamp(z, 1, 4);
@@ -285,21 +308,53 @@
       for (let k = 0; k <= N; k++) pts.push(canonToBase(...rot(0, R2, sa.cur - half + (2 * half * k) / N)));
       for (let k = N; k >= 0; k--) pts.push(canonToBase(...rot(0, R1, sa.cur - half + (2 * half * k) / N)));
       const d = 'M' + pts.map((q) => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join('L') + 'Z';
-      const col = p.on ? p.color : '#8a857c';
+      const hot = p.id === hotArea, bad = hot && nopeArea;
+      const col = bad ? '#ff5a4a' : (p.on ? p.color : '#8a857c');
       const mine = p.id === me;
-      html += `<path d="${d}" fill="${col}" fill-opacity="${mine ? 0.13 : 0.08}" stroke="${col}" stroke-opacity="${mine ? 0.7 : 0.4}" stroke-width="${mine ? 2 : 1.5}" stroke-dasharray="${p.on ? '' : '6 5'}" stroke-linejoin="round"/>`;
+      const fo = bad ? 0.16 : hot ? 0.26 : mine ? 0.12 : 0.075;
+      const so = hot ? 0.95 : mine ? 0.65 : 0.38;
+      html += `<path d="${d}" fill="${col}" fill-opacity="${fo}" stroke="${col}" stroke-opacity="${so}" stroke-width="${hot ? 2.5 : mine ? 1.8 : 1.3}" stroke-dasharray="${p.on || hot ? '' : '6 5'}" stroke-linejoin="round"/>`;
+      if (hot && !bad) html += `<path d="${d}" fill="none" stroke="${col}" stroke-opacity=".35" stroke-width="9" stroke-linejoin="round" filter="url(#soft)"/>`;
     }
-    areasSvg.innerHTML = html;
+    areasSvg.innerHTML = '<defs><filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="4"/></filter></defs>' + html;
   }
 
   // ---------- entities ----------
+  // Pip layouts for 2-10 (x, y in card pixels; pips below the middle are drawn upside down)
+  const L = 40, C = 50, R = 60;
+  const PIPS = {
+    2: [[C, 34], [C, 106]],
+    3: [[C, 34], [C, 70], [C, 106]],
+    4: [[L, 34], [R, 34], [L, 106], [R, 106]],
+    5: [[L, 34], [R, 34], [C, 70], [L, 106], [R, 106]],
+    6: [[L, 34], [R, 34], [L, 70], [R, 70], [L, 106], [R, 106]],
+    7: [[L, 34], [R, 34], [C, 52], [L, 70], [R, 70], [L, 106], [R, 106]],
+    8: [[L, 34], [R, 34], [C, 52], [L, 70], [R, 70], [C, 88], [L, 106], [R, 106]],
+    9: [[L, 34], [R, 34], [L, 58], [R, 58], [C, 70], [L, 82], [R, 82], [L, 106], [R, 106]],
+    10: [[L, 34], [R, 34], [C, 46], [L, 58], [R, 58], [L, 82], [R, 82], [C, 94], [L, 106], [R, 106]],
+  };
+  const EMBLEM = {
+    K: '<path d="M2 14.5 3.6 4.6 8 9.2 12 2.4 16 9.2 20.4 4.6 22 14.5Z"/><circle cx="12" cy="2.4" r="1.6"/><rect x="2" y="12.6" width="20" height="2.6" rx=".8"/>',
+    Q: '<path d="M3 14.5C4.6 7.6 8.4 5 12 5s7.4 2.6 9 9.5Z"/><circle cx="12" cy="3.2" r="2"/><circle cx="6.4" cy="7.4" r="1.2"/><circle cx="17.6" cy="7.4" r="1.2"/>',
+    J: '<path d="M3.5 14.5C3.5 8.8 7.4 5.6 12.5 5.6S21 8.8 21 14.5Z"/><path d="M13 5.8C13.6 2 18.4.4 22.4 1.8 18.8 2.2 16.6 3.6 15.6 6.4Z"/>',
+  };
+  const faceCache = new Map();
   function faceHTML(v) {
+    let h = faceCache.get(v); if (h) return h;
     const s = v.slice(-1), r = v.slice(0, -1), sym = SUIT[s];
     const red = s === 'H' || s === 'D';
-    const court = r === 'J' || r === 'Q' || r === 'K';
-    const mid = court ? `<div class="mid court"><span class="cl">${r}</span><span class="cs">${sym}</span></div>`
-      : `<div class="mid${r === 'A' ? ' ace' : ''}">${sym}</div>`;
-    return `<div class="face ${red ? 'red' : ''}"><div class="cn tl"><b>${r}</b><i>${sym}</i></div>${mid}<div class="cn br"><b>${r}</b><i>${sym}</i></div></div>`;
+    let mid;
+    if (r === 'J' || r === 'Q' || r === 'K') {
+      const half = `<div class="ch"><svg viewBox="0 0 24 16">${EMBLEM[r]}</svg><b>${r}</b><i>${sym}</i></div>`;
+      mid = `<div class="court">${half}${half.replace('class="ch"', 'class="ch dn"')}</div>`;
+    } else if (r === 'A') {
+      mid = `<div class="ace${s === 'S' ? ' big' : ''}">${sym}</div>`;
+    } else {
+      mid = PIPS[r].map(([x, y]) => `<span class="pip${y > 70 ? ' dn' : ''}" style="left:${x}px;top:${y}px">${sym}</span>`).join('');
+    }
+    h = `<div class="face${red ? ' red' : ''}"><div class="cn tl"><b>${r}</b><i>${sym}</i></div>${mid}<div class="cn br"><b>${r}</b><i>${sym}</i></div></div>`;
+    faceCache.set(v, h);
+    return h;
   }
   function hash(id) { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return h; }
   function jitter(id) { return ((((hash(id) % 1000) + 1000) % 1000) / 1000 - 0.5) * 0.14; }
@@ -321,14 +376,22 @@
     refresh(e);
     return e;
   }
+  function setFace(e, v) {
+    const old = e.card.querySelector('.face'); if (old) old.remove();
+    if (v) { e.card.insertAdjacentHTML('beforeend', faceHTML(v)); e.card.classList.add('up'); } else e.card.classList.remove('up');
+  }
+  function anim(el, cls, ms) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); clearTimeout(el['_t' + cls]); el['_t' + cls] = setTimeout(() => el.classList.remove(cls), ms); }
   function refresh(e) {
     const s = e.s;
-    if (s.v !== e.v) {
-      e.v = s.v;
-      const old = e.card.querySelector('.face'); if (old) old.remove();
-      if (s.v) { e.card.insertAdjacentHTML('beforeend', faceHTML(s.v)); e.card.classList.add('up'); } else e.card.classList.remove('up');
-    }
     const n = s.k === 'p' ? s.n : 1;
+    const want = e.hideFace ? null : s.v;
+    if (want !== e.v) {
+      // the same single card turning over: show a real flip; anything else just swaps
+      const turning = e.v !== undefined && !!want !== !!e.v && n === 1 && e.n === 1;
+      e.v = want;
+      if (turning) { anim(e.card, 'flip', 300); clearTimeout(e.flipT); e.flipT = setTimeout(() => setFace(e, e.v), 130); }
+      else { clearTimeout(e.flipT); setFace(e, want); }
+    }
     if (n !== e.n) { e.n = n; e.thick.style.boxShadow = thickShadow(n); e.thick.style.display = n > 1 ? '' : 'none'; }
     const holder = s.h || (e.local ? me : null);
     const cls = 'ent' + (holder ? ' held' : '') + ((s.s || e.shufLocal) ? ' shuf' : '') + (canTouch(e) ? '' : ' other');
@@ -357,6 +420,7 @@
     for (const s of m.ents) {
       const e = makeEnt(s);
       if (m.deal && s.d !== undefined) {
+        if (s.v) { e.hideFace = true; e.v = null; setFace(e, null); }
         e.disp = { x: deckBase[0], y: deckBase[1], r: 0, sc: V.base * mult(null) };
         e.delayUntil = t + 250 + s.d * 55;
         e.slow = true;
@@ -364,6 +428,8 @@
       }
     }
     $('banner').hidden = true;
+    if (m.deal) toast(m.by ? `${m.by === pById(me)?.name ? 'You' : m.by} dealt a new round` : 'New round dealt');
+    kick();
   }
   function onUpdate(m) {
     const shufPile = m.e.find((s) => s.k === 'p' && s.s);
@@ -387,21 +453,33 @@
       const into = r.into && ents.get(r.into);
       if (gest && gest.ent === e) cancelGesture(true);
       if (into) {
+        anim(into.card, 'bump', 260);
         e.local = null; e.s = Object.assign({}, e.s, { x: into.s.x, y: into.s.y, l: 0, h: null, k: 'c' });
         e.dying = now() + 160; e.el.style.zIndex = 90000;
       } else removeEnt(e);
     }
   }
 
-  // ---------- frame loop: one rAF for everything ----------
-  let lastT = now();
+  // ---------- frame loop: one rAF for everything, and it sleeps when nothing moves ----------
+  let lastT = now(), rafOn = false, idleFrames = 0;
+  function kick() { idleFrames = 0; if (!rafOn) { rafOn = true; lastT = now(); requestAnimationFrame(frame); } }
+  let hotArea = null, nopeArea = false, targetPile = null;
+  let joiningEnt = null;
+  function setTarget(p) {
+    const dragged = p && gest && gest.ent;
+    if (joiningEnt !== dragged) { if (joiningEnt) joiningEnt.el.classList.remove('joining'); joiningEnt = dragged; if (dragged) dragged.el.classList.add('joining'); }
+    if (targetPile === p) return;
+    if (targetPile) targetPile.el.classList.remove('target');
+    targetPile = p;
+    if (p) p.el.classList.add('target');
+  }
   function frame(t) {
-    const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
-    animateSeats(dt);
+    const dt = Math.min(0.05, Math.max(0.001, (t - lastT) / 1000)); lastT = t;
+    let active = animateSeats(dt) || !!gest;
     if (areasDirty) drawAreas();
-    const kFast = 1 - Math.exp(-dt * 18), kSlow = 1 - Math.exp(-dt * 8), kRot = 1 - Math.exp(-dt * 14);
+    const kFast = 1 - Math.exp(-dt * 18), kSlow = 1 - Math.exp(-dt * 7), kRot = 1 - Math.exp(-dt * 14), kSway = 1 - Math.exp(-dt * 10);
     for (const e of ents.values()) {
-      if (e.dying && t > e.dying) { removeEnt(e); continue; }
+      if (e.dying) { active = true; if (t > e.dying) { removeEnt(e); continue; } }
       const s = e.s;
       let bx, by, region;
       if (e.local) {
@@ -417,21 +495,45 @@
       if (e.el.style.display === 'none') e.el.style.display = '';
       const held = !!(s.h || e.local);
       let r = region ? seatRot(region) : (held ? 0 : jitter(e.id));
-      if (held) r += 0.05;
-      const sc = V.base * mult(region) * (held ? 1.07 : 1);
-      if (!e.disp || e.snapNext) { e.disp = { x: bx, y: by, r, sc }; e.snapNext = false; }
+      const sc = V.base * mult(region) * (held ? 1.08 : 1);
+      if (!e.disp || e.snapNext) { e.disp = { x: bx, y: by, r, sc }; e.snapNext = false; e.sway = 0; }
       const d = e.disp;
       if (e.delayUntil) {
+        active = true;
         if (t < e.delayUntil) { apply(e); continue; }
         e.delayUntil = 0; e.el.style.zIndex = '';
       }
       const k = e.local ? 1 : (e.slow ? kSlow : kFast);
+      const ox = d.x;
       d.x += (bx - d.x) * k; d.y += (by - d.y) * k;
-      d.r += angDiff(d.r, r) * kRot; d.sc += (sc - d.sc) * kRot;
-      if (e.slow && Math.abs(bx - d.x) < 0.5 && Math.abs(by - d.y) < 0.5) e.slow = false;
+      // a held card sways with its horizontal speed, like a real card in your fingers
+      const swayT = held ? clamp((d.x - ox) / dt * 0.00042, -0.32, 0.32) + 0.04 : 0;
+      e.sway = (e.sway || 0) + (swayT - (e.sway || 0)) * kSway;
+      d.r += angDiff(d.r, r + e.sway) * kRot; d.sc += (sc - d.sc) * kRot;
+      if (e.slow && Math.abs(bx - d.x) < 0.6 && Math.abs(by - d.y) < 0.6) {
+        e.slow = false;
+        if (e.hideFace) { e.hideFace = false; refresh(e); } // dealt card lands and turns over for its owner
+      }
+      if (Math.abs(bx - d.x) > 0.15 || Math.abs(by - d.y) > 0.15 || Math.abs(angDiff(d.r, r + e.sway)) > 0.002 || Math.abs(sc - d.sc) > 0.001) active = true;
       apply(e);
     }
+    // drop preview while I drag: the stack it would join glows, my area lights up,
+    // and a whole stack over a hand area shows that it isn't allowed there
+    let hot = null, nope = false, tgt = null;
+    if (gest && gest.type === 'drag' && gest.ent.local) {
+      const e = gest.ent;
+      tgt = findOnto(e);
+      if (!tgt) {
+        const reg = areaAt(...baseToCanon(e.local.x, e.local.y));
+        const n = e.s.k === 'p' ? e.s.n : 1;
+        if (reg && (n > 1 || reg !== me)) { hot = reg; nope = true; } else if (reg === me) hot = me;
+      }
+    }
+    setTarget(tgt);
+    if (hot !== hotArea || nope !== nopeArea) { hotArea = hot; nopeArea = nope; drawAreas(); }
     updateLabels();
+    if (active) idleFrames = 0; else idleFrames++;
+    if (idleFrames > 20) { rafOn = false; return; }
     requestAnimationFrame(frame);
   }
   function apply(e) {
@@ -443,7 +545,7 @@
       if (z !== e.z) { e.z = z; e.el.style.zIndex = z; }
     }
   }
-  requestAnimationFrame(frame);
+  kick();
 
   // ---------- labels (screen space so they stay readable at any zoom) ----------
   const seatLbls = new Map(), tagLbls = new Map();
@@ -501,6 +603,8 @@
       el.style.setProperty('--pc', p.color);
       const [sx, sy] = baseToScreen(e.disp.x, e.disp.y);
       const half = 70 * e.disp.sc * V.zoom;
+      const off = sx < -40 || sx > V.W + 40 || sy < -40 || sy > V.H + half + 40; // scrolled out of view while zoomed
+      if (el._off !== off) { el._off = off; el.style.visibility = off ? 'hidden' : ''; }
       if (!el._w) placeLbl(el, 0, 0);
       placeLbl(el, clamp(sx, el._w / 2 + 4, V.W - el._w / 2 - 4), Math.max(14, sy - half - (kind === 'shufl' ? 22 : 12)));
     }
@@ -528,6 +632,7 @@
 
   stage.addEventListener('pointerdown', (e) => {
     if (!joined) return;
+    kick();
     e.preventDefault();
     try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     const p = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now(), type: e.pointerType, button: e.button };
@@ -567,6 +672,7 @@
 
   window.addEventListener('pointermove', (e) => {
     const p = ptrs.get(e.pointerId); if (!p) return;
+    kick();
     p.x = e.clientX; p.y = e.clientY;
     if (!gest || !gest.ptrs.includes(e.pointerId)) return;
     if (gest.type === 'pending') {
@@ -615,6 +721,7 @@
   function startDrag() {
     const g = gest; clearTimeout(g.timer);
     g.type = 'drag';
+    document.body.classList.add('dragging');
     let e = g.ent;
     if (!e.disp) return cancelGesture();
     let sx0 = 0, sy0 = 0, n0 = 0; // offset measured from where the fingers/mouse went down
@@ -662,6 +769,8 @@
   }
   function endDrag() {
     const g = gest; gest = null;
+    document.body.classList.remove('dragging');
+    setTarget(null);
     const e = g.ent;
     if (!e.local) return;
     const onto = findOnto(e);
@@ -682,6 +791,8 @@
     g.ent.shufLocal = false; refresh(g.ent);
   }
   function cancelGesture(keep) {
+    document.body.classList.remove('dragging');
+    setTarget(null);
     if (!gest) return;
     clearTimeout(gest.timer);
     if (!keep && gest.ent) { gest.ent.local = null; gest.ent.shufLocal = false; if (ents.has(gest.ent.id)) refresh(gest.ent); }
@@ -709,7 +820,7 @@
   function onDeny(m) {
     const id = m.tmp || m.id;
     const e = ents.get(id); if (!e) return;
-    if (gest && gest.ent === e) gest = null;
+    if (gest && gest.ent === e) cancelGesture(true);
     if (m.tmp) removeEnt(e);
     else { e.local = null; e.shufLocal = false; refresh(e); }
   }

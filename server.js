@@ -158,7 +158,7 @@ function attach(ws, room, p) {
 function cleanName(n) { return String(n || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 20); }
 
 // ---- Actions --------------------------------------------------------------------
-function restart(room) {
+function restart(room, by) {
   for (const p of room.players) if (!p.on) releaseAll(room, p);
   room.players = room.players.filter((p) => p.on);
   const n = room.players.length;
@@ -177,7 +177,7 @@ function restart(room) {
   const top = deck.pop(); top.up = true;
   addPile(room, -70, 0, deck);
   addPile(room, 70, 0, [top]);
-  for (const p of room.players) snap(room, p, { deal: { x: -70, y: 0 } });
+  for (const p of room.players) snap(room, p, { deal: { x: -70, y: 0 }, by: by ? by.name : null });
   for (const e of room.ents.values()) delete e.d;
   broadcastPlayers(room);
 }
@@ -223,6 +223,28 @@ function dropEnt(room, p, e, x, y, onto) {
       emit(room, [e]);
     }
   }
+}
+
+// A free spot right next to a stack for the card lifted off it: to the shuffler's right,
+// left, towards them or away from them, whichever doesn't cover another stack or a hand area.
+function freeSpotBeside(room, pile, p) {
+  const a = phi(seatIndex(room, p.id), room.players.length);
+  let fallback = null;
+  for (const dist of [135, 250]) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1.25], [0, -1.25], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      const [ox, oy] = rot(dx * dist, dy * dist * 0.85, a);
+      const [x, y] = clampTable(pile.x + ox, pile.y + oy);
+      if (areaAt(room, x, y)) continue;
+      if (!fallback) fallback = [x, y];
+      let free = true;
+      for (const o of room.ents.values()) {
+        if (o === pile || o.kind !== 'p') continue;
+        if (Math.abs(o.x - x) < 105 && Math.abs(o.y - y) < 140) { free = false; break; }
+      }
+      if (free) return [x, y];
+    }
+  }
+  return fallback || clampTable(pile.x + 135, pile.y);
 }
 
 function finishShuffle(room, e) {
@@ -316,8 +338,7 @@ function handle(ws, m) {
         // The top card comes off the pile, keeps the way it is facing, and is laid beside it
         // (to the shuffler's right). Everything under it turns face down and gets shuffled.
         const top = e.cards.pop();
-        const [ox, oy] = rot(135, 0, phi(seatIndex(room, p.id), room.players.length));
-        const [tx, ty] = clampTable(e.x + ox, e.y + oy);
+        const [tx, ty] = freeSpotBeside(room, e, p);
         const side = addPile(room, tx, ty, [top]);
         e.held = p.id; e.shuf = p.id; e.z = room.z++;
         for (const c of e.cards) c.up = false;
@@ -325,7 +346,7 @@ function handle(ws, m) {
       } else if (e.shuf === p.id) finishShuffle(room, e);
       break;
     }
-    case 'restart': restart(room); break;
+    case 'restart': restart(room, p); break;
   }
 }
 
