@@ -65,10 +65,27 @@
     </button>
   </div>
   <div id="hudR" class="hud">
+    <button id="themeBtn" class="hbtn icon" title="Table theme" aria-label="Table theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/></svg>
+    </button>
+    <button id="soundBtn" class="hbtn icon" title="Sound is on" aria-label="Sound on or off">
+      <svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+      <svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5"/></svg>
+    </button>
     <button id="helpBtn" class="hbtn icon" title="How to move the cards" aria-label="How to move the cards">?</button>
     <button id="restartBtn" class="hbtn" title="Restart the round">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>Restart</span>
     </button>
+  </div>
+  <div id="themes" class="popover" hidden>
+    <div class="ptitle">Table theme<span>everyone sees it</span></div>
+    <div class="swatches">
+      <button data-theme="classic"><i></i>Classic</button>
+      <button data-theme="midnight"><i></i>Midnight</button>
+      <button data-theme="casino"><i></i>Casino</button>
+      <button data-theme="cabin"><i></i>Cabin</button>
+      <button data-theme="neon"><i></i>Neon</button>
+    </div>
   </div>
   <div id="banner" hidden><span class="dotpulse"></span>Reconnecting&hellip;</div>
   <div id="toasts" aria-live="polite"></div>
@@ -92,9 +109,10 @@
         <li><span class="g"><b class="m">Drag</b><b class="t">Drag one finger</b></span><span>Take the top card of a stack, or move a card</span></li>
         <li><span class="g"><b class="m">Right-drag</b><b class="t">Drag two fingers</b></span><span>Move a whole stack</span></li>
         <li><span class="g"><b class="m">Press &amp; hold</b><b class="t">Press &amp; hold</b></span><span>Shuffle a stack for as long as you hold. The top card comes off, facing the same way.</span></li>
+        <li><span class="g"><b class="m">Click the die</b><b class="t">Tap the die</b></span><span>Roll it. Drop a single card on the swirling portal and it pops out somewhere random.</span></li>
         <li><span class="g"><b class="m">Wheel</b><b class="t">Pinch</b></span><span>Zoom in on the table. Double-tap empty felt to zoom back out.</span></li>
       </ul>
-      <p class="hint small">Cards in your coloured area are your hand: only you see their faces and only you can touch them. Drop cards for someone else on the felt in front of their area.</p>
+      <p class="hint small">Cards in your coloured area are your hand: only you see their faces and only you can touch them. Drop cards for someone else on the felt in front of their area. Everyone sees a dot where your mouse or finger is, so you can point at things.</p>
       <button id="helpClose" class="btn primary">Got it</button>
     </div>
   </div>

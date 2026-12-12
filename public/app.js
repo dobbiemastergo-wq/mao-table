@@ -48,6 +48,89 @@
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 2600);
   }
 
+  // ---------- sound: everything is synthesised, no audio files to download ----------
+  const snd = (() => {
+    let ctx = null, out = null, noise = null, rifTimer = null, lastDeal = 0;
+    let muted = store.get('mute') === '1';
+    function unlock() {
+      if (ctx) { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return; }
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      try { ctx = new AC(); } catch (_) { return; }
+      out = ctx.createGain(); out.gain.value = 0.9; out.connect(ctx.destination);
+      noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.6), ctx.sampleRate);
+      const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const ready = () => ctx && !muted && ctx.state === 'running';
+    function burst(t, dur, type, freq, q, vol) { // a short shaped puff of filtered noise: paper on felt
+      const src = ctx.createBufferSource(); src.buffer = noise;
+      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f); f.connect(g); g.connect(out);
+      src.start(t, Math.random() * 0.45, dur + 0.03);
+    }
+    function thump(t, vol) { // the soft knock of a card landing on the table
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.07);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.1);
+    }
+    function riffle() {
+      if (!ready()) return;
+      const t0 = ctx.currentTime + 0.18;
+      for (let i = 0; i < 18; i++) burst(t0 + i * 0.014 + Math.random() * 0.005, 0.014, 'bandpass', 2400 + Math.random() * 2600, 2.2, 0.035 + 0.05 * i / 18);
+      burst(t0 + 0.3, 0.12, 'bandpass', 1300, 0.7, 0.07); // the halves bridge back together
+    }
+    return {
+      unlock,
+      get muted() { return muted; },
+      setMuted(m) { muted = m; store.set('mute', m ? '1' : '0'); },
+      pick(v = 1) { if (ready()) burst(ctx.currentTime, 0.035, 'bandpass', 3300, 1.1, 0.09 * v); },
+      place(v = 1) {
+        if (!ready()) return;
+        const t = ctx.currentTime;
+        burst(t, 0.075, 'lowpass', 2100, 0.8, 0.4 * v); burst(t, 0.03, 'highpass', 3800, 0.7, 0.1 * v); thump(t, 0.22 * v);
+      },
+      deal() {
+        if (!ready() || ctx.currentTime - lastDeal < 0.035) return;
+        lastDeal = ctx.currentTime; burst(lastDeal, 0.05, 'bandpass', 2700, 0.9, 0.2);
+      },
+      rattle(v = 1) { // dice tumbling on felt
+        if (!ready()) return;
+        const t0 = ctx.currentTime;
+        for (let i = 0; i < 7; i++) { const t = t0 + i * 0.075 + Math.random() * 0.03; burst(t, 0.03, 'bandpass', 900 + Math.random() * 900, 1.5, (0.32 - i * 0.035) * v); thump(t, (0.12 - i * 0.012) * v); }
+      },
+      knock() { if (ready()) { const t = ctx.currentTime; burst(t, 0.03, 'bandpass', 1300, 1.4, 0.16); thump(t, 0.08); } },
+      warpIn() { // a swirly slurp into the portal
+        if (!ready()) return;
+        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.setValueAtTime(720, t); o.frequency.exponentialRampToValueAtTime(110, t + 0.36);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+        o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4);
+        burst(t, 0.35, 'bandpass', 900, 0.6, 0.1);
+      },
+      pop() { // and out it pops
+        if (!ready()) return;
+        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'triangle'; o.frequency.setValueAtTime(260, t); o.frequency.exponentialRampToValueAtTime(980, t + 0.09);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.2);
+        burst(t, 0.05, 'highpass', 2500, 0.7, 0.12);
+      },
+      shuffling(on) {
+        if (on && !rifTimer) { riffle(); rifTimer = setInterval(riffle, 640); } // in step with the riffle animation
+        else if (!on && rifTimer) { clearInterval(rifTimer); rifTimer = null; }
+      },
+    };
+  })();
+  document.addEventListener('pointerdown', snd.unlock, true);
+  document.addEventListener('keydown', snd.unlock, true);
+  function syncShuffleSound() {
+    let any = false;
+    for (const e of ents.values()) if (e.s.s || e.shufLocal) { any = true; break; }
+    snd.shuffling(any);
+  }
+
   // ---------- networking ----------
   let ws = null, intent = null, joined = false, backoff = 400, stopped = false, wakeTimer = null, retryTimer = null;
   function wsUrl() { return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'; }
@@ -107,6 +190,11 @@
         break;
       }
       case 'took': onTook(m); break;
+      case 'pt': onPointer(m); break;
+      case 'th':
+        applyTheme(m.theme);
+        toast(`${m.by === pById(me)?.name ? 'You' : m.by} changed the table to ${THEMES[m.theme] || m.theme}`);
+        break;
       case 'deny': onDeny(m); break;
       case 'err':
         clearTimeout(wakeTimer);
@@ -161,6 +249,21 @@
     catch (_) { window.prompt('Share this link with your friends:', url); }
   };
   $('restartBtn').onclick = () => { $('confirm').hidden = false; };
+  // table themes: one for the whole table, anyone can change it
+  const THEMES = { classic: 'Classic', midnight: 'Midnight', casino: 'Casino', cabin: 'Cabin', neon: 'Neon' };
+  let theme = 'classic';
+  function applyTheme(t) {
+    if (!THEMES[t]) t = 'classic';
+    theme = t; $('game').dataset.theme = t;
+    for (const b of document.querySelectorAll('#themes [data-theme]')) b.classList.toggle('cur', b.dataset.theme === t);
+  }
+  function showThemes(on) { $('themes').hidden = !on; $('themeBtn').classList.toggle('on', on); }
+  $('themeBtn').onclick = () => showThemes($('themes').hidden);
+  for (const b of document.querySelectorAll('#themes [data-theme]')) b.onclick = () => { if (b.dataset.theme !== theme) sendMsg({ t: 'theme', name: b.dataset.theme }); showThemes(false); };
+  document.addEventListener('pointerdown', (e) => { if (!$('themes').hidden && !e.target.closest('#themes, #themeBtn')) showThemes(false); });
+  function showSound() { $('soundBtn').classList.toggle('muted', snd.muted); $('soundBtn').title = snd.muted ? 'Sound is off' : 'Sound is on'; }
+  $('soundBtn').onclick = () => { snd.setMuted(!snd.muted); showSound(); syncShuffleSound(); if (!snd.muted) snd.place(0.8); };
+  showSound();
   const touchy = matchMedia('(pointer: coarse)').matches;
   document.body.classList.toggle('touch', touchy);
   function showHelp(on) { $('help').hidden = !on; if (!on) store.set('seenHelp', '1'); }
@@ -168,10 +271,10 @@
   $('helpClose').onclick = () => showHelp(false);
   $('help').addEventListener('click', (e) => { if (e.target === $('help')) showHelp(false); });
   $('confirm').addEventListener('click', (e) => { if (e.target === $('confirm')) $('confirm').hidden = true; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { showHelp(false); $('confirm').hidden = true; } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { showHelp(false); showThemes(false); $('confirm').hidden = true; } });
   $('cancelRestart').onclick = () => { $('confirm').hidden = true; };
   $('doRestart').onclick = () => { $('confirm').hidden = true; sendMsg({ t: 'restart' }); };
-  for (const id of ['hudL', 'hudR', 'confirm', 'help']) $(id).addEventListener('pointerdown', (e) => e.stopPropagation());
+  for (const id of ['hudL', 'hudR', 'confirm', 'help', 'themes']) $(id).addEventListener('pointerdown', (e) => e.stopPropagation());
 
   // ---------- players & seats ----------
   function setPlayers(list) {
@@ -193,6 +296,7 @@
       if (!sa || first) seatAng.set(p.id, { cur: t, tgt: t }); else sa.tgt = t;
     });
     for (const id of [...seatAng.keys()]) if (!players.find((p) => p.id === id)) seatAng.delete(id);
+    for (const [id, o] of pointers) { const p = pById(id); if (!p || !p.on) { o.el.remove(); pointers.delete(id); } }
     if (seatAng.has(me)) vr = seatAng.get(me).cur;
     updateWarp();
     buildSeatLabels();
@@ -365,7 +469,42 @@
     a.push(`${(L * 0.22 + 1).toFixed(1)}px ${(L * 0.85 + 3).toFixed(1)}px 9px rgba(0,0,0,.45)`);
     return a.join(',');
   }
+  const DECO_HTML = {
+    die: '<div class="dk die"><div class="dface"></div></div>',
+    portal: '<div class="dk portal"><div class="pr p1"></div><div class="pr p2"></div><div class="pr p3"></div><div class="pcore"></div></div>',
+  };
+  const DIE_PIPS = { 1: [5], 2: [3, 7], 3: [3, 5, 7], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+  function setDie(e, v) {
+    if (e.dieV === v) return;
+    e.dieV = v;
+    e.dk.firstChild.innerHTML = DIE_PIPS[v].map((k) => `<i style="grid-area:${Math.ceil(k / 3)}/${((k - 1) % 3) + 1}"></i>`).join('');
+  }
+  function makeDeco(s) {
+    const el = document.createElement('div');
+    el.dataset.id = s.id;
+    el.innerHTML = DECO_HTML[s.type] || '<div class="dk"></div>';
+    entsEl.appendChild(el);
+    const e = { id: s.id, s, el, dk: el.firstChild, card: el.firstChild, disp: null, local: null, cls: '', deco: true };
+    ents.set(s.id, e);
+    if (s.type === 'die') setDie(e, s.st.v);
+    e.stN = s.st.n;
+    refresh(e);
+    return e;
+  }
+  function rollDie(e) {
+    const s = e.s, v = s.st.v, by = s.st.by;
+    anim(e.dk, 'roll', 820);
+    snd.rattle();
+    clearInterval(e.rollT);
+    let k = 0;
+    e.rollT = setInterval(() => { // faces flicker while it tumbles, then it lands on the server's number
+      if (++k >= 9) { clearInterval(e.rollT); e.dieV = 0; setDie(e, v); toast(`${by === pById(me)?.name ? 'You' : by} rolled a ${v}`); return; }
+      let r; do { r = 1 + Math.floor(Math.random() * 6); } while (r === e.dieV);
+      setDie(e, r);
+    }, 85);
+  }
   function makeEnt(s) {
+    if (s.k === 'd') return makeDeco(s);
     const el = document.createElement('div');
     el.className = 'ent';
     el.dataset.id = s.id;
@@ -383,6 +522,15 @@
   function anim(el, cls, ms) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); clearTimeout(el['_t' + cls]); el['_t' + cls] = setTimeout(() => el.classList.remove(cls), ms); }
   function refresh(e) {
     const s = e.s;
+    if (e.deco) {
+      if (s.st && s.st.n !== e.stN) { e.stN = s.st.n; if (s.type === 'die') rollDie(e); }
+      const holder = s.h || (e.local ? me : null);
+      const cls = 'ent deco d-' + s.type + (holder ? ' held' : '') + (canTouch(e) ? '' : ' other') + (e.near ? ' near' : '') + (targetPile === e ? ' target' : '');
+      if (cls !== e.cls) { e.cls = cls; e.el.className = cls; }
+      const hp = holder && pById(holder);
+      e.el.style.setProperty('--lc', hp ? hp.color : '#fff');
+      return;
+    }
     const n = s.k === 'p' ? s.n : 1;
     const want = e.hideFace ? null : s.v;
     if (want !== e.v) {
@@ -409,6 +557,7 @@
 
   function onSnap(m) {
     me = m.you; roomCode = m.room;
+    applyTheme(m.theme);
     cancelGesture();
     for (const e of ents.values()) e.el.remove();
     ents.clear();
@@ -429,6 +578,7 @@
     }
     $('banner').hidden = true;
     if (m.deal) toast(m.by ? `${m.by === pById(me)?.name ? 'You' : m.by} dealt a new round` : 'New round dealt');
+    syncShuffleSound();
     kick();
   }
   function onUpdate(m) {
@@ -436,14 +586,21 @@
     for (const s of m.e) {
       let e = ents.get(s.id);
       if (!e) {
+        if (s.h && s.h !== me) snd.pick(0.6); // someone took a card off a stack
         e = makeEnt(s);
         const from = shufPile && ents.get(shufPile.id); // the top card lifted off a pile being shuffled slides out of it
         if (from && from !== e && from.disp) e.disp = Object.assign({}, from.disp);
         continue;
       }
+      const was = e.s.h;
+      if (was !== s.h && was !== me && !e.local) { if (s.h && s.h !== me) snd.pick(0.6); else if (was && !s.h) snd.place(0.75); }
       if (e.local && s.h === me) { e.s = s; refresh(e); continue; } // I'm dragging it: keep my own position
       if (e.local) { e.local = null; }
       if (s.h !== me) e.shufLocal = false;
+      if (s.wp) { // it went into the portal: slurp it in there, then pop it out of a vent
+        const portal = ents.get(s.wp);
+        if (portal && portal.disp && e.disp) { e.warp = { t0: now(), x: portal.disp.x, y: portal.disp.y }; e.el.style.zIndex = 90000; anim(portal.dk, 'gulp', 500); snd.warpIn(); }
+      }
       e.dying = false;
       e.s = s;
       refresh(e);
@@ -453,11 +610,13 @@
       const into = r.into && ents.get(r.into);
       if (gest && gest.ent === e) cancelGesture(true);
       if (into) {
+        if (e.s.h && e.s.h !== me && !e.local) snd.place(0.75);
         anim(into.card, 'bump', 260);
         e.local = null; e.s = Object.assign({}, e.s, { x: into.s.x, y: into.s.y, l: 0, h: null, k: 'c' });
         e.dying = now() + 160; e.el.style.zIndex = 90000;
       } else removeEnt(e);
     }
+    syncShuffleSound();
   }
 
   // ---------- frame loop: one rAF for everything, and it sleeps when nothing moves ----------
@@ -493,15 +652,34 @@
         region = s.h ? areaAt(s.x, s.y) : null;
       }
       if (e.el.style.display === 'none') e.el.style.display = '';
+      if (e.deco) region = null;
       const held = !!(s.h || e.local);
-      let r = region ? seatRot(region) : (held ? 0 : jitter(e.id));
-      const sc = V.base * mult(region) * (held ? 1.08 : 1);
+      let r = region ? seatRot(region) : (held || e.deco ? 0 : jitter(e.id));
+      let sc = V.base * mult(region) * (held ? 1.08 : 1);
+      if (e.warp) {
+        const age = t - e.warp.t0;
+        active = true;
+        if (age < 360) { // spiral into the portal
+          const d = e.disp, k = 1 - Math.exp(-dt * 16);
+          d.x += (e.warp.x - d.x) * k; d.y += (e.warp.y - d.y) * k;
+          d.r += dt * 16; d.sc += (V.base * 0.08 - d.sc) * k;
+          apply(e); continue;
+        }
+        if (!e.warp.out) { // a vent opens where the card lands
+          e.warp.out = true;
+          openVent(bx, by);
+          e.disp = { x: bx, y: by, r: r + 3, sc: V.base * 0.1 };
+          e.el.style.zIndex = 90000;
+          setTimeout(() => { anim(e.card, 'pop', 420); snd.pop(); }, 120);
+        }
+        if (age > 1200) { e.warp = null; e.z = null; }
+      }
       if (!e.disp || e.snapNext) { e.disp = { x: bx, y: by, r, sc }; e.snapNext = false; e.sway = 0; }
       const d = e.disp;
       if (e.delayUntil) {
         active = true;
         if (t < e.delayUntil) { apply(e); continue; }
-        e.delayUntil = 0; e.el.style.zIndex = '';
+        e.delayUntil = 0; e.el.style.zIndex = ''; snd.deal();
       }
       const k = e.local ? 1 : (e.slow ? kSlow : kFast);
       const ox = d.x;
@@ -520,7 +698,7 @@
     // drop preview while I drag: the stack it would join glows, my area lights up,
     // and a whole stack over a hand area shows that it isn't allowed there
     let hot = null, nope = false, tgt = null;
-    if (gest && gest.type === 'drag' && gest.ent.local) {
+    if (gest && gest.type === 'drag' && gest.ent.local && !gest.ent.deco) {
       const e = gest.ent;
       tgt = findOnto(e);
       if (!tgt) {
@@ -531,7 +709,8 @@
     }
     setTarget(tgt);
     if (hot !== hotArea || nope !== nopeArea) { hotArea = hot; nopeArea = nope; drawAreas(); }
-    updateLabels();
+    if (updateLabels()) active = true;
+    if (decoReact(t)) active = true;
     if (active) idleFrames = 0; else idleFrames++;
     if (idleFrames > 20) { rafOn = false; return; }
     requestAnimationFrame(frame);
@@ -540,12 +719,58 @@
     const d = e.disp;
     const tr = `translate3d(${(d.x - 50).toFixed(1)}px,${(d.y - 70).toFixed(1)}px,0) rotate(${d.r.toFixed(4)}rad) scale(${d.sc.toFixed(4)})`;
     if (tr !== e.tr) { e.tr = tr; e.el.style.transform = tr; }
-    if (!e.delayUntil && !e.dying) {
+    if (!e.delayUntil && !e.dying && !e.warp) {
       const z = (e.local || e.s.h) ? 100000 + (e.s.z || 0) : (e.s.z || 0);
       if (z !== e.z) { e.z = z; e.el.style.zIndex = z; }
     }
   }
   kick();
+
+  function openVent(bx, by) {
+    const v = document.createElement('div');
+    v.className = 'vent';
+    const size = 170 * V.base * mult(null);
+    Object.assign(v.style, { left: bx + 'px', top: by + 'px', width: size + 'px', height: size + 'px' });
+    v.innerHTML = '<i></i><i></i>';
+    entsEl.appendChild(v);
+    setTimeout(() => v.remove(), 1300);
+  }
+
+  // decorations react to pointers and cards: the die leans towards whatever comes near and gets
+  // knocked over when a card sweeps across it; the portal spins up and glows when something comes close
+  let myMouse = null;
+  function decoReact(t) {
+    let busy = false;
+    const pts = [];
+    if (myMouse && t - myMouse.t < 4000) pts.push(screenToBase(myMouse.x, myMouse.y));
+    for (const [, o] of pointers) if (o.bx !== undefined && !o.hide && !o.el.classList.contains('idle') && !o.el.classList.contains('gone')) pts.push([o.bx, o.by]);
+    const cards = [];
+    for (const c of ents.values()) if (!c.deco && c.disp && (c.local || c.s.h) && !c.warp) cards.push(c.disp);
+    for (const e of ents.values()) {
+      if (!e.deco || !e.disp || e.local || e.s.h) { if (e.deco && e.near) { e.near = false; refresh(e); } continue; }
+      const R = 100 * e.disp.sc;
+      let best = null, bd = Infinity, over = false;
+      for (const [x, y] of pts) { const d = Math.hypot(x - e.disp.x, y - e.disp.y); if (d < bd) { bd = d; best = [x, y]; } }
+      for (const c of cards) {
+        const d = Math.hypot(c.x - e.disp.x, c.y - e.disp.y);
+        if (d < bd) { bd = d; best = [c.x, c.y]; }
+        if (Math.abs(c.x - e.disp.x) < 50 * c.sc + R * 0.3 && Math.abs(c.y - e.disp.y) < 70 * c.sc + R * 0.3) over = true; // the card overlaps it
+      }
+      const near = bd < R * 1.6;
+      if (near !== e.near) { e.near = near; refresh(e); }
+      if (e.s.type === 'die') {
+        let lx = 0, ly = 0;
+        if (best && near) { const f = Math.min(1, (R * 1.6 - bd) / R); lx = (best[0] - e.disp.x) / (bd || 1) * 5 * f; ly = (best[1] - e.disp.y) / (bd || 1) * 5 * f; }
+        e.lean = e.lean || [0, 0];
+        e.lean[0] += (lx - e.lean[0]) * 0.25; e.lean[1] += (ly - e.lean[1]) * 0.25;
+        if (Math.abs(lx - e.lean[0]) > 0.05 || Math.abs(ly - e.lean[1]) > 0.05) busy = true;
+        e.dk.style.setProperty('--lx', e.lean[0].toFixed(2) + 'px'); e.dk.style.setProperty('--ly', e.lean[1].toFixed(2) + 'px');
+        if (over && !e.over && !e.dk.classList.contains('roll')) { anim(e.dk, 'knock', 480); snd.knock(); }
+      }
+      e.over = over;
+    }
+    return busy;
+  }
 
   // ---------- labels (screen space so they stay readable at any zoom) ----------
   const seatLbls = new Map(), tagLbls = new Map();
@@ -583,8 +808,9 @@
       if (el._off !== off) { el._off = off; el.style.visibility = off ? 'hidden' : ''; }
       placeLbl(el, clamp(sx, el._w / 2 + 4, V.W - el._w / 2 - 4), clamp(sy, 14, V.H - 14));
     }
-    const live = new Set();
+    const live = new Set(), holding = new Set();
     for (const e of ents.values()) {
+      if (e.s.h && e.s.h !== me && !e.s.s) holding.add(e.s.h);
       const s = e.s;
       const shufBy = s.s || (e.shufLocal ? me : null);
       const holder = shufBy || (s.h && s.h !== me ? s.h : null);
@@ -613,7 +839,64 @@
       const el = seatLbls.get(p.id);
       if (el && el._on !== p.on) { el._on = p.on; el.classList.toggle('away', !p.on); el._w = 0; }
     }
+    // other players' pointers glide to where their mouse or finger is; hidden while they carry a card
+    let moving = false;
+    for (const [id, o] of pointers) {
+      const [bx, by] = canonToBase(o.x, o.y);
+      if (o.bx === undefined) { o.bx = bx; o.by = by; }
+      o.bx += (bx - o.bx) * 0.35; o.by += (by - o.by) * 0.35;
+      if (Math.abs(bx - o.bx) > 0.3 || Math.abs(by - o.by) > 0.3) moving = true;
+      const [sx, sy] = baseToScreen(o.bx, o.by);
+      const hide = holding.has(id) || sx < -20 || sy < -20 || sx > V.W + 20 || sy > V.H + 20;
+      if (o.hide !== hide) { o.hide = hide; o.el.classList.toggle('carry', hide); }
+      const tr = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0)`;
+      if (o.tr !== tr) { o.tr = tr; o.el.style.transform = tr; }
+    }
+    return moving;
   }
+
+  // ---------- live pointers ----------
+  const pointers = new Map(); // player id -> { el, x, y } in canonical table coordinates
+  function onPointer(m) {
+    if (m.id === me) return;
+    const p = pById(m.id); if (!p) return;
+    let o = pointers.get(m.id);
+    if (m.off) { if (o) o.el.classList.add('gone'); return; }
+    if (!o) {
+      const el = document.createElement('div'); el.className = 'ptr';
+      el.innerHTML = '<i></i><span></span>';
+      labelsEl.appendChild(el);
+      o = { el }; pointers.set(m.id, o);
+    }
+    o.el.style.setProperty('--pc', p.color);
+    const nm = o.el.lastChild; if (nm.textContent !== p.name) nm.textContent = p.name;
+    o.x = m.x; o.y = m.y;
+    o.el.classList.remove('gone', 'idle');
+    clearTimeout(o.timer); o.timer = setTimeout(() => o.el.classList.add('idle'), 6000);
+    kick();
+  }
+  let ptLast = 0, ptTimer = null, ptNext = null, ptX = 1e9, ptY = 1e9;
+  function queuePointer(m) {
+    ptNext = m;
+    if (!ptTimer) ptTimer = setTimeout(flushPointer, Math.max(0, ptLast + 80 - now()));
+  }
+  function flushPointer() {
+    ptTimer = null; const m = ptNext; ptNext = null; if (!m) return;
+    if (!m.off && Math.abs(m.x - ptX) < 3 && Math.abs(m.y - ptY) < 3) return;
+    ptLast = now();
+    if (m.off) { ptX = 1e9; sendMsg({ t: 'pt', off: 1 }); }
+    else { ptX = m.x; ptY = m.y; sendMsg({ t: 'pt', x: m.x, y: m.y }); }
+  }
+  function trackPointer(e) {
+    if (!joined) return;
+    if (e.pointerType === 'mouse') { myMouse = { x: e.clientX, y: e.clientY, t: now() }; kick(); }
+    const [cx, cy] = baseToCanon(...screenToBase(e.clientX, e.clientY));
+    queuePointer({ x: Math.round(cx), y: Math.round(cy) });
+  }
+  stage.addEventListener('pointermove', trackPointer);
+  stage.addEventListener('pointerdown', trackPointer);
+  stage.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && joined) { myMouse = null; queuePointer({ off: 1 }); } });
+  window.addEventListener('blur', () => { if (joined) queuePointer({ off: 1 }); });
 
   // ---------- gestures ----------
   // pending -> (move) drag | (hold still) shuffle ; touches on empty table -> pan / pinch
@@ -658,7 +941,7 @@
     if (ent && !ent.dying && canTouch(ent) && !String(ent.id).startsWith('tmp')) {
       if (p.type === 'mouse' && e.button !== 0 && e.button !== 2) return;
       let mode;
-      if (ent.s.k === 'c' || ent.s.n === 1) mode = 'move';
+      if (ent.deco || ent.s.k === 'c' || ent.s.n === 1) mode = 'move';
       else mode = (e.button === 2) ? 'stack' : 'top';
       gest = { type: 'pending', ent, ptrs: [p.id], t0: now(), mode, ptrType: p.type };
       if (mode === 'top') {
@@ -700,7 +983,13 @@
     if (g.type === 'pending' && Math.hypot(p.x - p.x0, p.y - p.y0) > (p.type === 'touch' ? 9 : 5)) startDrag(); // moved but no move event came
     if (g.type === 'drag') dragMove();
     ptrs.delete(e.pointerId);
-    if (g.type === 'pending') { clearTimeout(g.timer); gest = null; }
+    if (g.type === 'pending') {
+      clearTimeout(g.timer); gest = null;
+      if (g.ent.deco) { // a tap: roll the die / poke the portal
+        if (g.ent.s.type === 'die') sendMsg({ t: 'act', id: g.ent.id });
+        else { anim(g.ent.dk, 'gulp', 500); snd.knock(); }
+      }
+    }
     else if (g.type === 'drag') endDrag();
     else if (g.type === 'shuffle') endShuffle();
     else if (g.type === 'pan') {
@@ -722,6 +1011,7 @@
     const g = gest; clearTimeout(g.timer);
     g.type = 'drag';
     document.body.classList.add('dragging');
+    snd.pick();
     let e = g.ent;
     if (!e.disp) return cancelGesture();
     let sx0 = 0, sy0 = 0, n0 = 0; // offset measured from where the fingers/mouse went down
@@ -757,9 +1047,16 @@
   }
   function findOnto(e) {
     let best = null;
+    if (e.deco) return null;
     const w = 100 * e.disp.sc, h = 140 * e.disp.sc;
+    const single = e.s.k === 'c' || e.s.n === 1;
     for (const o of ents.values()) {
-      if (o === e || o.s.k !== 'p' || o.dying || !o.disp) continue;
+      if (o === e || o.dying || !o.disp) continue;
+      if (o.deco) { // the portal swallows single cards
+        if (single && o.s.type === 'portal' && !(o.s.h && o.s.h !== me) && Math.hypot(o.disp.x - e.local.x, o.disp.y - e.local.y) < 0.55 * Math.max(w, 100 * o.disp.sc) && (!best || o.s.z > best.s.z)) best = o;
+        continue;
+      }
+      if (o.s.k !== 'p') continue;
       if (o.s.h && o.s.h !== me) continue;
       const dx = Math.abs(o.disp.x - e.local.x), dy = Math.abs(o.disp.y - e.local.y);
       const ow = 100 * o.disp.sc, oh = 140 * o.disp.sc;
@@ -776,6 +1073,7 @@
     const onto = findOnto(e);
     const [cx, cy] = baseToCanon(e.local.x, e.local.y);
     const msg = { t: 'drop', x: Math.round(cx), y: Math.round(cy), onto: onto ? onto.id : null };
+    snd.place();
     if (e.id.startsWith('tmp')) e.pendingDrop = msg;
     else { msg.id = e.id; sendMsg(msg); }
   }
@@ -783,12 +1081,15 @@
     const g = gest; g.type = 'shuffle';
     g.ent.shufLocal = true; refresh(g.ent);
     sendMsg({ t: 'sh', id: g.ent.id, on: 1 });
+    syncShuffleSound();
     if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
   }
   function endShuffle() {
     const g = gest; gest = null;
     sendMsg({ t: 'sh', id: g.ent.id, on: 0 });
     g.ent.shufLocal = false; refresh(g.ent);
+    snd.place(0.7); // squaring the deck
+    syncShuffleSound();
   }
   function cancelGesture(keep) {
     document.body.classList.remove('dragging');
@@ -797,6 +1098,7 @@
     clearTimeout(gest.timer);
     if (!keep && gest.ent) { gest.ent.local = null; gest.ent.shufLocal = false; if (ents.has(gest.ent.id)) refresh(gest.ent); }
     gest = null;
+    syncShuffleSound();
   }
 
   function onTook(m) {
@@ -823,5 +1125,6 @@
     if (gest && gest.ent === e) cancelGesture(true);
     if (m.tmp) removeEnt(e);
     else { e.local = null; e.shufLocal = false; refresh(e); }
+    syncShuffleSound();
   }
 })();

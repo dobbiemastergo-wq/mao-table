@@ -32,6 +32,11 @@ const TABLE_MAX = 925;   // furthest a card centre may lie from the middle
 const MAX_PLAYERS = 10;
 const SUITS = ['S', 'H', 'D', 'C'];
 const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const THEMES = ['classic', 'midnight', 'casino', 'cabin', 'neon'];
+// Decorations: table pieces anyone can move, to play house rules with.
+//  die:    tap it to roll (the server rolls, so nobody can cheat)
+//  portal: drop a single card on it and it pops out of a vent at a random free spot on the table
+const DECOR = [['die', 330, -230], ['portal', -330, 230]];
 const COLORS = ['#e8553f', '#3d8fe0', '#f2c230', '#3fbf6e', '#a66ee0', '#f08a2c', '#2ec4b6', '#ff77b7', '#9bd94a', '#d9d4c7'];
 
 const span = (n) => Math.min((2 * Math.PI / n) * 0.86, 1.4);
@@ -62,8 +67,12 @@ function newCode() {
   return c;
 }
 function newRoom() {
-  const room = { code: newCode(), players: [], ents: new Map(), z: 1, emptySince: null };
+  const room = { code: newCode(), players: [], ents: new Map(), z: 1, emptySince: null, theme: 'classic' };
   rooms.set(room.code, room);
+  for (const [type, x, y] of DECOR) {
+    const d = { kind: 'd', id: rid(), type, x, y, z: room.z++, held: null, st: type === 'die' ? { v: 1 + crypto.randomInt(6), n: 0 } : { n: 0 } };
+    room.ents.set(d.id, d);
+  }
   addPile(room, 0, 0, makeDeck(1)); // a face-down deck to start with; Restart deals
   return room;
 }
@@ -108,6 +117,9 @@ function areaToCanon(room, e) {
 
 // What a given player may know about an entity.
 function view(e, pid) {
+  if (e.kind === 'd') {
+    return { k: 'd', id: e.id, type: e.type, x: Math.round(e.x), y: Math.round(e.y), h: e.held, z: e.z, st: e.st };
+  }
   if (e.kind === 'c') {
     const inArea = !!(e.owner && !e.held);
     const visible = e.owner ? e.owner === pid : e.card.up;
@@ -116,7 +128,9 @@ function view(e, pid) {
     return v;
   }
   const top = e.cards[e.cards.length - 1];
-  return { k: 'p', id: e.id, x: Math.round(e.x), y: Math.round(e.y), n: e.cards.length, h: e.held, s: e.shuf, z: e.z, v: top.up ? top.r + top.s : null };
+  const v = { k: 'p', id: e.id, x: Math.round(e.x), y: Math.round(e.y), n: e.cards.length, h: e.held, s: e.shuf, z: e.z, v: top.up ? top.r + top.s : null };
+  if (e.warp) v.wp = e.warp; // it just came through the portal (clients animate it)
+  return v;
 }
 
 function send(p, msg) { if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(msg)); }
@@ -126,7 +140,7 @@ function emit(room, ents, removed) {
 function playerList(room) { return room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, on: p.on })); }
 function broadcastPlayers(room) { for (const p of room.players) if (p.on) send(p, { t: 'pl', players: playerList(room) }); }
 function snap(room, p, extra) {
-  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
+  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, theme: room.theme, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
 }
 
 function addPlayer(room, name) {
@@ -163,8 +177,10 @@ function restart(room, by) {
   room.players = room.players.filter((p) => p.on);
   const n = room.players.length;
   const deck = makeDeck(n <= 5 ? 1 : 2);
+  const decor = [...room.ents.values()].filter((e) => e.kind === 'd'); // decorations stay where they are
   room.ents.clear();
   room.z = 1;
+  for (const d of decor) { d.held = null; d.z = room.z++; room.ents.set(d.id, d); }
   const sp = Math.min(105, (span(n) * 840 - 130) / 6); // spread the hand as far as the area allows
   let d = 0;
   for (let k = 0; k < 7; k++) {
@@ -186,10 +202,29 @@ function dropEnt(room, p, e, x, y, onto) {
   const n = room.players.length;
   x = clamp(+x || 0, -1100, 1100); y = clamp(+y || 0, -1100, 1100);
   let tgt = onto && onto !== e.id ? room.ents.get(onto) : null;
+  if (tgt && tgt.kind === 'd') {
+    const single = e.kind === 'c' || (e.kind === 'p' && e.cards.length === 1);
+    if (tgt.type === 'portal' && single && Math.hypot(tgt.x - x, tgt.y - y) < 200) {
+      const card = e.kind === 'c' ? e.card : e.cards[0];
+      if (e.kind === 'c' && e.owner) card.up = true; // leaves a hand the same way as any card played
+      const [vx, vy] = ventSpot(room, tgt);
+      room.ents.delete(e.id);
+      const out = addPile(room, vx, vy, [card], e.id);
+      out.warp = tgt.id;
+      emit(room, [out]);
+      delete out.warp;
+      return;
+    }
+    tgt = null;
+  }
   if (!(tgt && tgt.kind === 'p' && !tgt.held && Math.hypot(tgt.x - x, tgt.y - y) < 260)) tgt = null;
   const reg = areaAt(room, x, y, p.id);
   e.held = null;
-  if (e.kind === 'c') {
+  if (e.kind === 'd') { // decorations can go anywhere on the table, hand areas included
+    [e.x, e.y] = clampTable(x, y);
+    e.z = room.z++;
+    emit(room, [e]);
+  } else if (e.kind === 'c') {
     if (tgt) {
       if (e.owner) e.card.up = true; // a card from your hand is played face up
       tgt.cards.push(e.card); tgt.z = room.z++;
@@ -245,6 +280,25 @@ function freeSpotBeside(room, pile, p) {
     }
   }
   return fallback || clampTable(pile.x + 135, pile.y);
+}
+
+// Where the portal spits a card out: a random free spot on the open table, away from the portal,
+// never in a hand area and never on top of a stack or a decoration.
+function ventSpot(room, portal) {
+  let best = null, bestGap = -1;
+  for (let k = 0; k < 40; k++) {
+    const r = 560 * Math.sqrt(crypto.randomInt(1000001) / 1000000), a = crypto.randomInt(1000000) / 1000000 * 2 * Math.PI;
+    const x = -r * Math.sin(a), y = r * Math.cos(a);
+    if (Math.hypot(x - portal.x, y - portal.y) < 300) continue;
+    let gap = Infinity;
+    for (const o of room.ents.values()) {
+      if (o.kind === 'c' && o.owner && !o.held) continue;
+      gap = Math.min(gap, Math.max(Math.abs(o.x - x) / 110, Math.abs(o.y - y) / 150));
+    }
+    if (gap >= 1) return [Math.round(x), Math.round(y)];
+    if (gap > bestGap) { bestGap = gap; best = [Math.round(x), Math.round(y)]; }
+  }
+  return best || [0, -400];
 }
 
 function finishShuffle(room, e) {
@@ -347,6 +401,35 @@ function handle(ws, m) {
       break;
     }
     case 'restart': restart(room, p); break;
+    case 'act': { // tap a decoration
+      if (!e || e.kind !== 'd' || (e.held && e.held !== p.id)) return;
+      const t = Date.now();
+      if (t - (e.actT || 0) < 450) return;
+      e.actT = t;
+      if (e.type !== 'die') return;
+      e.st.v = 1 + crypto.randomInt(6); e.st.n++; e.st.by = p.name;
+      emit(room, [e]);
+      break;
+    }
+    case 'theme': {
+      if (!THEMES.includes(m.name) || room.theme === m.name) return;
+      room.theme = m.name;
+      for (const q of room.players) if (q.on) send(q, { t: 'th', theme: room.theme, by: p.name });
+      break;
+    }
+    case 'pt': { // live pointer: where this player's mouse or finger is, relayed to everyone else
+      let msg;
+      if (m.off) msg = { t: 'pt', id: p.id, off: 1 };
+      else {
+        const t = Date.now();
+        if (t - (p.ptT || 0) < 40) return; // the client sends at most every 80ms; drop floods
+        p.ptT = t;
+        msg = { t: 'pt', id: p.id, x: clamp(Math.round(+m.x || 0), -1200, 1200), y: clamp(Math.round(+m.y || 0), -1200, 1200) };
+      }
+      const out = JSON.stringify(msg);
+      for (const q of room.players) if (q !== p && q.on && q.ws && q.ws.readyState === 1) q.ws.send(out);
+      break;
+    }
   }
 }
 
