@@ -75,5 +75,3 @@ Render (the free hosting) reads the code from GitHub. GitHub is just the storage
 | Show these controls again | **?** (top right) | same |
 | Sound on/off | speaker (top right) | same |
 | Change the table theme (for everyone) | palette (top right) | same |
-| Roll the die | click it | tap it |
-| Send a card through the portal | drop a single card on it | same |

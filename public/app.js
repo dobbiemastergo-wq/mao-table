@@ -95,28 +95,6 @@
         if (!ready() || ctx.currentTime - lastDeal < 0.035) return;
         lastDeal = ctx.currentTime; burst(lastDeal, 0.05, 'bandpass', 2700, 0.9, 0.2);
       },
-      rattle(v = 1) { // dice tumbling on felt
-        if (!ready()) return;
-        const t0 = ctx.currentTime;
-        for (let i = 0; i < 7; i++) { const t = t0 + i * 0.075 + Math.random() * 0.03; burst(t, 0.03, 'bandpass', 900 + Math.random() * 900, 1.5, (0.32 - i * 0.035) * v); thump(t, (0.12 - i * 0.012) * v); }
-      },
-      knock() { if (ready()) { const t = ctx.currentTime; burst(t, 0.03, 'bandpass', 1300, 1.4, 0.16); thump(t, 0.08); } },
-      warpIn() { // a swirly slurp into the portal
-        if (!ready()) return;
-        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = 'sine'; o.frequency.setValueAtTime(720, t); o.frequency.exponentialRampToValueAtTime(110, t + 0.36);
-        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
-        o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4);
-        burst(t, 0.35, 'bandpass', 900, 0.6, 0.1);
-      },
-      pop() { // and out it pops
-        if (!ready()) return;
-        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = 'triangle'; o.frequency.setValueAtTime(260, t); o.frequency.exponentialRampToValueAtTime(980, t + 0.09);
-        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-        o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.2);
-        burst(t, 0.05, 'highpass', 2500, 0.7, 0.12);
-      },
       shuffling(on) {
         if (on && !rifTimer) { riffle(); rifTimer = setInterval(riffle, 640); } // in step with the riffle animation
         else if (!on && rifTimer) { clearInterval(rifTimer); rifTimer = null; }
@@ -469,42 +447,7 @@
     a.push(`${(L * 0.22 + 1).toFixed(1)}px ${(L * 0.85 + 3).toFixed(1)}px 9px rgba(0,0,0,.45)`);
     return a.join(',');
   }
-  const DECO_HTML = {
-    die: '<div class="dk die"><div class="dface"></div></div>',
-    portal: '<div class="dk portal"><div class="pr p1"></div><div class="pr p2"></div><div class="pr p3"></div><div class="pcore"></div></div>',
-  };
-  const DIE_PIPS = { 1: [5], 2: [3, 7], 3: [3, 5, 7], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
-  function setDie(e, v) {
-    if (e.dieV === v) return;
-    e.dieV = v;
-    e.dk.firstChild.innerHTML = DIE_PIPS[v].map((k) => `<i style="grid-area:${Math.ceil(k / 3)}/${((k - 1) % 3) + 1}"></i>`).join('');
-  }
-  function makeDeco(s) {
-    const el = document.createElement('div');
-    el.dataset.id = s.id;
-    el.innerHTML = DECO_HTML[s.type] || '<div class="dk"></div>';
-    entsEl.appendChild(el);
-    const e = { id: s.id, s, el, dk: el.firstChild, card: el.firstChild, disp: null, local: null, cls: '', deco: true };
-    ents.set(s.id, e);
-    if (s.type === 'die') setDie(e, s.st.v);
-    e.stN = s.st.n;
-    refresh(e);
-    return e;
-  }
-  function rollDie(e) {
-    const s = e.s, v = s.st.v, by = s.st.by;
-    anim(e.dk, 'roll', 820);
-    snd.rattle();
-    clearInterval(e.rollT);
-    let k = 0;
-    e.rollT = setInterval(() => { // faces flicker while it tumbles, then it lands on the server's number
-      if (++k >= 9) { clearInterval(e.rollT); e.dieV = 0; setDie(e, v); toast(`${by === pById(me)?.name ? 'You' : by} rolled a ${v}`); return; }
-      let r; do { r = 1 + Math.floor(Math.random() * 6); } while (r === e.dieV);
-      setDie(e, r);
-    }, 85);
-  }
   function makeEnt(s) {
-    if (s.k === 'd') return makeDeco(s);
     const el = document.createElement('div');
     el.className = 'ent';
     el.dataset.id = s.id;
@@ -522,15 +465,6 @@
   function anim(el, cls, ms) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); clearTimeout(el['_t' + cls]); el['_t' + cls] = setTimeout(() => el.classList.remove(cls), ms); }
   function refresh(e) {
     const s = e.s;
-    if (e.deco) {
-      if (s.st && s.st.n !== e.stN) { e.stN = s.st.n; if (s.type === 'die') rollDie(e); }
-      const holder = s.h || (e.local ? me : null);
-      const cls = 'ent deco d-' + s.type + (holder ? ' held' : '') + (canTouch(e) ? '' : ' other') + (e.near ? ' near' : '') + (targetPile === e ? ' target' : '');
-      if (cls !== e.cls) { e.cls = cls; e.el.className = cls; }
-      const hp = holder && pById(holder);
-      e.el.style.setProperty('--lc', hp ? hp.color : '#fff');
-      return;
-    }
     const n = s.k === 'p' ? s.n : 1;
     const want = e.hideFace ? null : s.v;
     if (want !== e.v) {
@@ -597,10 +531,6 @@
       if (e.local && s.h === me) { e.s = s; refresh(e); continue; } // I'm dragging it: keep my own position
       if (e.local) { e.local = null; }
       if (s.h !== me) e.shufLocal = false;
-      if (s.wp) { // it went into the portal: slurp it in there, then pop it out of a vent
-        const portal = ents.get(s.wp);
-        if (portal && portal.disp && e.disp) { e.warp = { t0: now(), x: portal.disp.x, y: portal.disp.y }; e.el.style.zIndex = 90000; anim(portal.dk, 'gulp', 500); snd.warpIn(); }
-      }
       e.dying = false;
       e.s = s;
       refresh(e);
@@ -652,28 +582,9 @@
         region = s.h ? areaAt(s.x, s.y) : null;
       }
       if (e.el.style.display === 'none') e.el.style.display = '';
-      if (e.deco) region = null;
       const held = !!(s.h || e.local);
-      let r = region ? seatRot(region) : (held || e.deco ? 0 : jitter(e.id));
-      let sc = V.base * mult(region) * (held ? 1.08 : 1);
-      if (e.warp) {
-        const age = t - e.warp.t0;
-        active = true;
-        if (age < 360) { // spiral into the portal
-          const d = e.disp, k = 1 - Math.exp(-dt * 16);
-          d.x += (e.warp.x - d.x) * k; d.y += (e.warp.y - d.y) * k;
-          d.r += dt * 16; d.sc += (V.base * 0.08 - d.sc) * k;
-          apply(e); continue;
-        }
-        if (!e.warp.out) { // a vent opens where the card lands
-          e.warp.out = true;
-          openVent(bx, by);
-          e.disp = { x: bx, y: by, r: r + 3, sc: V.base * 0.1 };
-          e.el.style.zIndex = 90000;
-          setTimeout(() => { anim(e.card, 'pop', 420); snd.pop(); }, 120);
-        }
-        if (age > 1200) { e.warp = null; e.z = null; }
-      }
+      const r = region ? seatRot(region) : (held ? 0 : jitter(e.id));
+      const sc = V.base * mult(region) * (held ? 1.08 : 1);
       if (!e.disp || e.snapNext) { e.disp = { x: bx, y: by, r, sc }; e.snapNext = false; e.sway = 0; }
       const d = e.disp;
       if (e.delayUntil) {
@@ -698,7 +609,7 @@
     // drop preview while I drag: the stack it would join glows, my area lights up,
     // and a whole stack over a hand area shows that it isn't allowed there
     let hot = null, nope = false, tgt = null;
-    if (gest && gest.type === 'drag' && gest.ent.local && !gest.ent.deco) {
+    if (gest && gest.type === 'drag' && gest.ent.local) {
       const e = gest.ent;
       tgt = findOnto(e);
       if (!tgt) {
@@ -710,7 +621,6 @@
     setTarget(tgt);
     if (hot !== hotArea || nope !== nopeArea) { hotArea = hot; nopeArea = nope; drawAreas(); }
     if (updateLabels()) active = true;
-    if (decoReact(t)) active = true;
     if (active) idleFrames = 0; else idleFrames++;
     if (idleFrames > 20) { rafOn = false; return; }
     requestAnimationFrame(frame);
@@ -719,58 +629,12 @@
     const d = e.disp;
     const tr = `translate3d(${(d.x - 50).toFixed(1)}px,${(d.y - 70).toFixed(1)}px,0) rotate(${d.r.toFixed(4)}rad) scale(${d.sc.toFixed(4)})`;
     if (tr !== e.tr) { e.tr = tr; e.el.style.transform = tr; }
-    if (!e.delayUntil && !e.dying && !e.warp) {
+    if (!e.delayUntil && !e.dying) {
       const z = (e.local || e.s.h) ? 100000 + (e.s.z || 0) : (e.s.z || 0);
       if (z !== e.z) { e.z = z; e.el.style.zIndex = z; }
     }
   }
   kick();
-
-  function openVent(bx, by) {
-    const v = document.createElement('div');
-    v.className = 'vent';
-    const size = 170 * V.base * mult(null);
-    Object.assign(v.style, { left: bx + 'px', top: by + 'px', width: size + 'px', height: size + 'px' });
-    v.innerHTML = '<i></i><i></i>';
-    entsEl.appendChild(v);
-    setTimeout(() => v.remove(), 1300);
-  }
-
-  // decorations react to pointers and cards: the die leans towards whatever comes near and gets
-  // knocked over when a card sweeps across it; the portal spins up and glows when something comes close
-  let myMouse = null;
-  function decoReact(t) {
-    let busy = false;
-    const pts = [];
-    if (myMouse && t - myMouse.t < 4000) pts.push(screenToBase(myMouse.x, myMouse.y));
-    for (const [, o] of pointers) if (o.bx !== undefined && !o.hide && !o.el.classList.contains('idle') && !o.el.classList.contains('gone')) pts.push([o.bx, o.by]);
-    const cards = [];
-    for (const c of ents.values()) if (!c.deco && c.disp && (c.local || c.s.h) && !c.warp) cards.push(c.disp);
-    for (const e of ents.values()) {
-      if (!e.deco || !e.disp || e.local || e.s.h) { if (e.deco && e.near) { e.near = false; refresh(e); } continue; }
-      const R = 100 * e.disp.sc;
-      let best = null, bd = Infinity, over = false;
-      for (const [x, y] of pts) { const d = Math.hypot(x - e.disp.x, y - e.disp.y); if (d < bd) { bd = d; best = [x, y]; } }
-      for (const c of cards) {
-        const d = Math.hypot(c.x - e.disp.x, c.y - e.disp.y);
-        if (d < bd) { bd = d; best = [c.x, c.y]; }
-        if (Math.abs(c.x - e.disp.x) < 50 * c.sc + R * 0.3 && Math.abs(c.y - e.disp.y) < 70 * c.sc + R * 0.3) over = true; // the card overlaps it
-      }
-      const near = bd < R * 1.6;
-      if (near !== e.near) { e.near = near; refresh(e); }
-      if (e.s.type === 'die') {
-        let lx = 0, ly = 0;
-        if (best && near) { const f = Math.min(1, (R * 1.6 - bd) / R); lx = (best[0] - e.disp.x) / (bd || 1) * 5 * f; ly = (best[1] - e.disp.y) / (bd || 1) * 5 * f; }
-        e.lean = e.lean || [0, 0];
-        e.lean[0] += (lx - e.lean[0]) * 0.25; e.lean[1] += (ly - e.lean[1]) * 0.25;
-        if (Math.abs(lx - e.lean[0]) > 0.05 || Math.abs(ly - e.lean[1]) > 0.05) busy = true;
-        e.dk.style.setProperty('--lx', e.lean[0].toFixed(2) + 'px'); e.dk.style.setProperty('--ly', e.lean[1].toFixed(2) + 'px');
-        if (over && !e.over && !e.dk.classList.contains('roll')) { anim(e.dk, 'knock', 480); snd.knock(); }
-      }
-      e.over = over;
-    }
-    return busy;
-  }
 
   // ---------- labels (screen space so they stay readable at any zoom) ----------
   const seatLbls = new Map(), tagLbls = new Map();
@@ -889,13 +753,12 @@
   }
   function trackPointer(e) {
     if (!joined) return;
-    if (e.pointerType === 'mouse') { myMouse = { x: e.clientX, y: e.clientY, t: now() }; kick(); }
     const [cx, cy] = baseToCanon(...screenToBase(e.clientX, e.clientY));
     queuePointer({ x: Math.round(cx), y: Math.round(cy) });
   }
   stage.addEventListener('pointermove', trackPointer);
   stage.addEventListener('pointerdown', trackPointer);
-  stage.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && joined) { myMouse = null; queuePointer({ off: 1 }); } });
+  stage.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && joined) queuePointer({ off: 1 }); });
   window.addEventListener('blur', () => { if (joined) queuePointer({ off: 1 }); });
 
   // ---------- gestures ----------
@@ -941,7 +804,7 @@
     if (ent && !ent.dying && canTouch(ent) && !String(ent.id).startsWith('tmp')) {
       if (p.type === 'mouse' && e.button !== 0 && e.button !== 2) return;
       let mode;
-      if (ent.deco || ent.s.k === 'c' || ent.s.n === 1) mode = 'move';
+      if (ent.s.k === 'c' || ent.s.n === 1) mode = 'move';
       else mode = (e.button === 2) ? 'stack' : 'top';
       gest = { type: 'pending', ent, ptrs: [p.id], t0: now(), mode, ptrType: p.type };
       if (mode === 'top') {
@@ -983,13 +846,7 @@
     if (g.type === 'pending' && Math.hypot(p.x - p.x0, p.y - p.y0) > (p.type === 'touch' ? 9 : 5)) startDrag(); // moved but no move event came
     if (g.type === 'drag') dragMove();
     ptrs.delete(e.pointerId);
-    if (g.type === 'pending') {
-      clearTimeout(g.timer); gest = null;
-      if (g.ent.deco) { // a tap: roll the die / poke the portal
-        if (g.ent.s.type === 'die') sendMsg({ t: 'act', id: g.ent.id });
-        else { anim(g.ent.dk, 'gulp', 500); snd.knock(); }
-      }
-    }
+    if (g.type === 'pending') { clearTimeout(g.timer); gest = null; }
     else if (g.type === 'drag') endDrag();
     else if (g.type === 'shuffle') endShuffle();
     else if (g.type === 'pan') {
@@ -1047,16 +904,9 @@
   }
   function findOnto(e) {
     let best = null;
-    if (e.deco) return null;
     const w = 100 * e.disp.sc, h = 140 * e.disp.sc;
-    const single = e.s.k === 'c' || e.s.n === 1;
     for (const o of ents.values()) {
-      if (o === e || o.dying || !o.disp) continue;
-      if (o.deco) { // the portal swallows single cards
-        if (single && o.s.type === 'portal' && !(o.s.h && o.s.h !== me) && Math.hypot(o.disp.x - e.local.x, o.disp.y - e.local.y) < 0.55 * Math.max(w, 100 * o.disp.sc) && (!best || o.s.z > best.s.z)) best = o;
-        continue;
-      }
-      if (o.s.k !== 'p') continue;
+      if (o === e || o.s.k !== 'p' || o.dying || !o.disp) continue;
       if (o.s.h && o.s.h !== me) continue;
       const dx = Math.abs(o.disp.x - e.local.x), dy = Math.abs(o.disp.y - e.local.y);
       const ow = 100 * o.disp.sc, oh = 140 * o.disp.sc;
