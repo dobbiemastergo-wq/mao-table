@@ -192,6 +192,34 @@ function cleanName(n, max = 20) { return String(n || '').replace(/[\u0000-\u001f
 const TABLE_NAME_MAX = 30;
 
 // ---- Actions --------------------------------------------------------------------
+// Where the cards of a hand go: rows that follow the curve of the hand area (back row first, each left to right).
+// Straight rows would stick out past the curve at the ends and get pushed onto the other row.
+function handSlots(n, m) {
+  const half = span(n) / 2, out = [];
+  if (!m) return out;
+  // Rows from the back of the area to the front. Where the area curves a lot (few players), back rows are shorter
+  // and sit in the middle, so on a phone they don't end up hidden behind the front row; where it is nearly flat
+  // (many players), every row uses the full width because the room is needed.
+  const layouts = [[830], [788, 882], [768, 826, 884], [766, 805, 845, 884]];
+  const shrink = [[1], [0.45, 1], [0.32, 0.62, 1], [0.3, 0.5, 0.75, 1]];
+  const curve = Math.min(1, Math.max(0, (half - 0.3) / 0.4));
+  let rs, counts, usable;
+  for (let li = 0; li < layouts.length; li++) {
+    const L = layouts[li];
+    rs = L; // arc length each row can use, clear of the area's sides
+    usable = L.map((r, j) => 2 * (half - 62 / r) * r * (1 - (1 - shrink[li][j]) * curve));
+    const tot = usable.reduce((a, b) => a + b, 0);
+    let cum = 0, prev = 0; counts = usable.map((u) => { cum += u; const c = Math.round((m * cum) / tot) - prev; prev += c; return c; });
+    const gap = Math.min(...usable.map((u, j) => (counts[j] > 1 ? u / (counts[j] - 1) : 1e9)));
+    if (gap >= [40, 36, 30, 0][li]) break; // enough of each card's corner shows; a 4th row only for very big hands
+  }
+  rs.forEach((r, j) => {
+    const c = counts[j]; if (!c) return;
+    const step = c > 1 ? Math.min(96, usable[j] / (c - 1)) / r : 0;
+    for (let k = 0; k < c; k++) { const a = (k - (c - 1) / 2) * step; out.push([Math.round(r * Math.sin(a)), Math.round(r * Math.cos(a))]); }
+  });
+  return out;
+}
 function restart(room, by) {
   for (const p of room.players) if (!p.on) releaseAll(room, p);
   room.players = room.players.filter((p) => p.on);
@@ -200,12 +228,9 @@ function restart(room, by) {
   const deck = makeDeck(plan.decks, room.cfg.jokers);
   room.ents.clear();
   room.z = 1;
-  const H = plan.hand, rows = H > 9 ? 2 : 1; // a big hand is dealt in two rows
+  const H = plan.hand, slots = handSlots(n, H); // a big hand gets more rows
   for (let k = 0; k < H; k++) {
-    const row = rows === 2 && k >= Math.ceil(H / 2) ? 1 : 0, inRow = rows === 2 ? (row ? Math.floor(H / 2) : Math.ceil(H / 2)) : H;
-    const kk = row ? k - Math.ceil(H / 2) : k;
-    const sp = Math.min(105, (span(n) * 840 - 130) / Math.max(1, inRow - 1)); // spread the hand as far as the area allows
-    const lx = (kk - (inRow - 1) / 2) * sp, ly = rows === 2 ? (row ? 880 : 790) : 820;
+    const [lx, ly] = slots[k];
     for (let i = 0; i < n; i++) {
       const card = deck.pop();
       const e = { kind: 'c', id: rid(), card, owner: room.players[i].id, lx, ly, held: null, x: 0, y: 0, z: room.z++, d: k * n + i };
@@ -499,9 +524,10 @@ function handle(ws, m) {
       if (m.off) msg = { t: 'pt', id: p.id, off: 1 };
       else {
         const t = Date.now();
-        if (t - (p.ptT || 0) < 40) return; // the client sends at most every 80ms; drop floods
+        if (t - (p.ptT || 0) < 20) return; // the client sends at most every 33ms; drop floods
         p.ptT = t;
         msg = { t: 'pt', id: p.id, x: clamp(Math.round(+m.x || 0), -1200, 1200), y: clamp(Math.round(+m.y || 0), -1200, 1200) };
+        if (Number.isFinite(+m.k)) msg.k = Math.round(+m.k) % 1e9; // the sender's own clock, so others can replay the movement evenly
       }
       const out = JSON.stringify(msg);
       for (const q of room.players) if (q !== p && q.on && q.ws && q.ws.readyState === 1) q.ws.send(out);

@@ -1051,14 +1051,22 @@
       const el = seatLbls.get(p.id);
       if (el && el._on !== p.on) { el._on = p.on; el.classList.toggle('away', !p.on); el.title = !p.on && p.id !== me ? `${p.name} is away: tap to give their seat away` : ''; el._w = 0; }
     }
-    // other players' pointers glide to where their mouse or finger is; hidden while they carry a card
+    // other players' pointers replay their movement a moment behind, so it is smooth between updates;
+    // hidden while they carry a card
     let moving = false;
+    const rt = now() - PT_DELAY;
     for (const [id, o] of pointers) {
-      const [bx, by] = canonToBase(o.x, o.y);
-      if (o.bx === undefined) { o.bx = bx; o.by = by; }
-      o.bx += (bx - o.bx) * 0.35; o.by += (by - o.by) * 0.35;
-      if (Math.abs(bx - o.bx) > 0.3 || Math.abs(by - o.by) > 0.3) moving = true;
-      const [sx, sy] = baseToScreen(o.bx, o.by);
+      const b = o.buf; if (!b.length) continue;
+      let x = b[b.length - 1].x, y = b[b.length - 1].y;
+      if (rt < b[b.length - 1].t) {
+        moving = true;
+        let i = b.length - 1; while (i > 0 && b[i - 1].t > rt) i--;
+        if (i === 0) { x = b[0].x; y = b[0].y; } else {
+          const a = b[i - 1], c = b[i], f = (rt - a.t) / Math.max(1, c.t - a.t);
+          x = a.x + (c.x - a.x) * f; y = a.y + (c.y - a.y) * f;
+        }
+      }
+      const [sx, sy] = baseToScreen(...canonToBase(x, y));
       const hide = holding.has(id) || sx < -20 || sy < -20 || sx > V.W + 20 || sy > V.H + 20;
       if (o.hide !== hide) { o.hide = hide; o.el.classList.toggle('carry', hide); }
       const tr = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0)`;
@@ -1068,7 +1076,8 @@
   }
 
   // ---------- live pointers ----------
-  const pointers = new Map(); // player id -> { el, x, y } in canonical table coordinates
+  const pointers = new Map(); // player id -> { el, buf: recent positions [{ t, x, y }] in canonical table coordinates }
+  const PT_SEND = 33, PT_DELAY = 75; // send 30 times a second; others show it 75ms behind so there is always a next point to move toward
   function onPointer(m) {
     if (m.id === me) return;
     const p = pById(m.id); if (!p) return;
@@ -1078,11 +1087,25 @@
       const el = document.createElement('div'); el.className = 'ptr';
       el.innerHTML = '<i></i><span></span>';
       labelsEl.appendChild(el);
-      o = { el }; pointers.set(m.id, o);
+      o = { el, buf: [] }; pointers.set(m.id, o);
     }
     o.el.style.setProperty('--pc', p.color);
     const nm = o.el.lastChild; if (nm.textContent !== p.name) nm.textContent = p.name;
-    o.x = m.x; o.y = m.y;
+    // when it was sent, on our clock: the sender's clock plus the smallest gap seen (network jitter only ever adds)
+    const t = now();
+    let at = t;
+    if (typeof m.k === 'number') {
+      const off = t - m.k;
+      o.off = o.off === undefined || off < o.off ? off : o.off + (off - o.off) * 0.01; // follows slow drift
+      at = m.k + o.off;
+    }
+    const b = o.buf, last = b[b.length - 1];
+    if (last && at - last.t > 150) last.t = Math.max(last.t, at - PT_SEND); // after a pause, move off promptly, not slowly over the gap
+    if (last && at <= last.t) at = last.t + 1;
+    if (!last) b.push({ t: at - PT_SEND, x: m.x, y: m.y }); // first sight: appear in place
+    b.push({ t: at, x: m.x, y: m.y });
+    while (b.length > 2 && b[1].t < t - PT_DELAY - 200) b.shift();
+    if (b.length > 12) b.splice(0, b.length - 12);
     o.el.classList.remove('gone', 'idle');
     clearTimeout(o.timer); o.timer = setTimeout(() => o.el.classList.add('idle'), 6000);
     kick();
@@ -1090,14 +1113,14 @@
   let ptLast = 0, ptTimer = null, ptNext = null, ptX = 1e9, ptY = 1e9;
   function queuePointer(m) {
     ptNext = m;
-    if (!ptTimer) ptTimer = setTimeout(flushPointer, Math.max(0, ptLast + 80 - now()));
+    if (!ptTimer) ptTimer = setTimeout(flushPointer, Math.max(0, ptLast + PT_SEND - now()));
   }
   function flushPointer() {
     ptTimer = null; const m = ptNext; ptNext = null; if (!m) return;
-    if (!m.off && Math.abs(m.x - ptX) < 3 && Math.abs(m.y - ptY) < 3) return;
+    if (!m.off && Math.abs(m.x - ptX) < 1.5 && Math.abs(m.y - ptY) < 1.5) return;
     ptLast = now();
     if (m.off) { ptX = 1e9; sendMsg({ t: 'pt', off: 1 }); }
-    else { ptX = m.x; ptY = m.y; sendMsg({ t: 'pt', x: m.x, y: m.y }); }
+    else { ptX = m.x; ptY = m.y; sendMsg({ t: 'pt', x: m.x, y: m.y, k: Math.round(ptLast) }); }
   }
   function trackPointer(e) {
     if (!joined) return;
@@ -1411,6 +1434,34 @@
   const SUIT_ORDER = { S: 0, H: 1, C: 2, D: 3 }, RANK_ORDER = { A: 1, J: 11, Q: 12, K: 13 };
   let lastTidy = null;
   function handKey(list) { return list.map((e) => e.id + ':' + e.s.x + ',' + e.s.y + ',' + e.s.z).sort().join('|'); }
+  // Where the cards of a hand go: rows that follow the curve of the hand area (back row first, each left to right).
+  // Straight rows would stick out past the curve at the ends and get pushed onto the other row.
+  function handSlots(n, m) {
+    const half = span(n) / 2, out = [];
+    if (!m) return out;
+    // Rows from the back of the area to the front. Where the area curves a lot (few players), back rows are shorter
+    // and sit in the middle, so on a phone they don't end up hidden behind the front row; where it is nearly flat
+    // (many players), every row uses the full width because the room is needed.
+    const layouts = [[830], [788, 882], [768, 826, 884], [766, 805, 845, 884]];
+    const shrink = [[1], [0.45, 1], [0.32, 0.62, 1], [0.3, 0.5, 0.75, 1]];
+    const curve = Math.min(1, Math.max(0, (half - 0.3) / 0.4));
+    let rs, counts, usable;
+    for (let li = 0; li < layouts.length; li++) {
+      const L = layouts[li];
+      rs = L; // arc length each row can use, clear of the area's sides
+      usable = L.map((r, j) => 2 * (half - 62 / r) * r * (1 - (1 - shrink[li][j]) * curve));
+      const tot = usable.reduce((a, b) => a + b, 0);
+      let cum = 0, prev = 0; counts = usable.map((u) => { cum += u; const c = Math.round((m * cum) / tot) - prev; prev += c; return c; });
+      const gap = Math.min(...usable.map((u, j) => (counts[j] > 1 ? u / (counts[j] - 1) : 1e9)));
+      if (gap >= [40, 36, 30, 0][li]) break; // enough of each card's corner shows; a 4th row only for very big hands
+    }
+    rs.forEach((r, j) => {
+      const c = counts[j]; if (!c) return;
+      const step = c > 1 ? Math.min(96, usable[j] / (c - 1)) / r : 0;
+      for (let k = 0; k < c; k++) { const a = (k - (c - 1) / 2) * step; out.push([Math.round(r * Math.sin(a)), Math.round(r * Math.cos(a))]); }
+    });
+    return out;
+  }
   function tidyHand() {
     const hand = [...ents.values()].filter((e) => e.s.k === 'c' && e.s.l && e.s.o === me && !e.s.h && !e.local && !e.flight);
     if (!hand.length) return;
@@ -1421,15 +1472,7 @@
       const prev = [...hand].sort((a, b) => (a.s.z || 0) - (b.s.z || 0)).map((e) => [e.id, e.s.x, e.s.y]);
       const val = (e) => { const v = e.s.v || ''; if (v.startsWith('JK')) return 100 + (v === 'JKR' ? 0 : 1); const r = v.slice(0, -1); return SUIT_ORDER[v.slice(-1)] * 20 + (RANK_ORDER[r] || +r || 0); };
       const sorted = [...hand].sort((a, b) => val(a) - val(b));
-      const m = sorted.length, W = span(players.length) * 800 - 140;
-      const rows = m > 9 && W / (m - 1) < 34 ? 2 : 1;
-      items = [];
-      for (let row = 0, k0 = 0; row < rows; row++) {
-        const cnt = rows === 1 ? m : (row === 0 ? Math.ceil(m / 2) : Math.floor(m / 2));
-        const sp = Math.min(96, W / Math.max(1, cnt - 1)), ly = rows === 1 ? 830 : (row === 0 ? 790 : 880);
-        for (let k = 0; k < cnt; k++) items.push([sorted[k0 + k].id, Math.round((k - (cnt - 1) / 2) * sp), ly]);
-        k0 += cnt;
-      }
+      items = handSlots(players.length, sorted.length).map(([lx, ly], i) => [sorted[i].id, lx, ly]);
       const t = lastTidy = { prev, key: null };
       setTimeout(() => { if (lastTidy === t) t.key = handKey([...ents.values()].filter((e) => e.s.k === 'c' && e.s.l && e.s.o === me && !e.s.h && !e.local)); }, 700);
     }
