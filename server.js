@@ -19,6 +19,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json',
 };
@@ -426,15 +427,33 @@ function onClose(ws) {
 }
 
 // ---- HTTP + WebSocket --------------------------------------------------------------
+// Link previews need full addresses, so the page gets this site's own address filled in (whichever
+// domain it was opened on). An invite link's preview names the table.
+function pagePreview(data, req, code) {
+  const host = /^[A-Za-z0-9.:-]{1,253}$/.test(req.headers.host || '') ? req.headers.host : 'localhost';
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http';
+  const origin = proto + '://' + host;
+  let html = data.toString('utf8').split('__ORIGIN__').join(origin);
+  if (code) {
+    html = html
+      .replace('<meta property="og:title" content="Mao table">', `<meta property="og:title" content="Come sit at my Mao table (${code})">`)
+      .replace('<meta property="og:description" content="A shared card table for playing Mao with friends.">',
+        '<meta property="og:description" content="Tap to take a seat. A shared card table: no rules, no buttons.">')
+      .replace('<meta property="og:url" content="' + origin + '/">', `<meta property="og:url" content="${origin}/r/${code}">`);
+  }
+  return Buffer.from(html, 'utf8');
+}
 const server = http.createServer((req, res) => {
   let pathname;
   try { pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (_) { res.writeHead(400); return res.end(); }
   if (pathname === '/health') { res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('ok'); }
-  if (pathname === '/' || /^\/r\/[A-Za-z0-9]{1,8}\/?$/.test(pathname)) pathname = '/index.html';
+  const invite = /^\/r\/([A-Za-z0-9]{1,8})\/?$/.exec(pathname);
+  if (pathname === '/' || invite) pathname = '/index.html';
   const fp = path.normalize(path.join(PUB, pathname));
   if (!fp.startsWith(PUB + path.sep)) { res.writeHead(404); return res.end('Not found'); }
   fs.readFile(fp, (err, data) => {
     if (err) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
+    if (pathname === '/index.html') data = pagePreview(data, req, invite && invite[1].toUpperCase());
     res.writeHead(200, { 'content-type': MIME[path.extname(fp)] || 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(data);
   });

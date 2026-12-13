@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!-- Source of public/og.png, the link-preview picture (WhatsApp, Discord, iMessage...).
+     Re-render with:  msedge --headless --hide-scrollbars --window-size=1200,630 --screenshot=public/og.png tools/og.html
+     Everything important sits in the middle, so a square crop still shows it. -->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #120b07; }
+  .wrap { position: relative; width: 1200px; height: 630px; overflow: hidden;
+    background: radial-gradient(ellipse 70% 80% at 50% 45%, #2a1a10 0%, #120b07 70%); }
+  /* the table: a wooden rim and a felt oval, much larger than the picture */
+  .rim { position: absolute; left: 50%; top: 50%; width: 1500px; height: 860px; transform: translate(-50%, -50%);
+    border-radius: 50%; background: radial-gradient(ellipse at 50% 30%, #8a5a33, #5a361c 60%, #3b220f);
+    box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+  .felt { position: absolute; inset: 52px; border-radius: 50%;
+    background: radial-gradient(ellipse 55% 55% at 50% 46%, #3f9a68 0%, #2b7a50 38%, #1d5c3b 75%, #154630 100%);
+    box-shadow: inset 0 0 0 3px rgba(255,255,255,.06), inset 0 20px 90px rgba(0,0,0,.45); }
+  .area { position: absolute; left: 50%; bottom: 52px; width: 620px; height: 160px; transform: translateX(-50%);
+    border-radius: 50% 50% 0 0 / 100% 100% 0 0; background: rgba(229,188,101,.07); border-top: 2px solid rgba(229,188,101,.25); }
+  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -54%); text-align: center; }
+  .logo { display: flex; justify-content: center; height: 230px; margin-bottom: 6px; }
+  .lc { width: 150px; height: 210px; margin: 0 -16px; border-radius: 16px; position: relative; color: #1b1b1f;
+    background: linear-gradient(170deg, #fffdf8, #efe8da);
+    box-shadow: 0 22px 40px rgba(0,0,0,.55), inset 0 0 0 2px rgba(0,0,0,.08);
+    transform-origin: 50% 125%; }
+  .lc b { position: absolute; left: 16px; top: 12px; font: 700 62px/1 Georgia, serif; }
+  .lc i { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); font-style: normal; font-size: 84px; }
+  .lc .br { position: absolute; right: 16px; bottom: 12px; font: 700 62px/1 Georgia, serif; transform: rotate(180deg); }
+  .lc.red { color: #c41f30; }
+  .lc:nth-child(1) { transform: rotate(-14deg); }
+  .lc:nth-child(2) { transform: translateY(-10px); z-index: 1; }
+  .lc:nth-child(3) { transform: rotate(14deg); }
+  h1 { margin: 0; font: italic 700 96px/1 Georgia, serif; color: #e5bc65; letter-spacing: .02em;
+    text-shadow: 0 3px 0 rgba(0,0,0,.35), 0 0 30px rgba(229,188,101,.35); }
+  p { margin: 12px 0 0; font: 500 30px/1.3 "Segoe UI", system-ui, sans-serif; color: #f7f0e3; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+  /* a few loose cards lying on the felt, for atmosphere */
+  .loose { position: absolute; width: 96px; height: 134px; border-radius: 11px; box-shadow: 0 12px 24px rgba(0,0,0,.45); }
+  .back { background: repeating-linear-gradient(45deg, #8e1b2c 0 7px, #7a1525 7px 14px); border: 6px solid #fbf9f3; box-sizing: border-box; }
+  .face { background: linear-gradient(170deg, #fffdf8, #efe8da); color: #1b1b1f; }
+  .face b { position: absolute; left: 10px; top: 8px; font: 700 34px/1 Georgia, serif; }
+  .face i { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); font-style: normal; font-size: 46px; }
+  .face.red { color: #c41f30; }
+</style></head><body><div class="wrap">
+  <div class="rim"><div class="felt"></div></div>
+  <div class="loose back" style="left:120px; top:120px; transform: rotate(-18deg)"></div>
+  <div class="loose back" style="left:150px; top:150px; transform: rotate(-8deg)"></div>
+  <div class="loose face red" style="left:960px; top:110px; transform: rotate(12deg)"><b>7</b><i>&#9830;&#xFE0E;</i></div>
+  <div class="loose face" style="left:990px; top:380px; transform: rotate(-10deg)"><b>J</b><i>&#9827;&#xFE0E;</i></div>
+  <div class="loose back" style="left:110px; top:390px; transform: rotate(16deg)"></div>
+  <div class="center">
+    <div class="logo">
+      <div class="lc"><b>M</b><i>&#9824;&#xFE0E;</i></div>
+      <div class="lc red"><b>A</b><i>&#9829;&#xFE0E;</i></div>
+      <div class="lc"><b>O</b><i>&#9827;&#xFE0E;</i></div>
+    </div>
+    <h1>Mao</h1>
+    <p>A shared card table. No rules, no buttons.</p>
+  </div>
+</div></body></html>
