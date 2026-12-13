@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- Source of public/og.png, the link-preview picture (WhatsApp, Discord, iMessage...).
      Re-render with:  msedge --headless --hide-scrollbars --window-size=1200,630 --screenshot=public/og.png tools/og.html
-     Everything important sits in the middle, so a square crop still shows it. -->
+     Everything important sits in the middle 630x630, big enough to read when WhatsApp shrinks that square to a ~100px thumbnail. No small text: the description is shown as text next to it anyway. -->
 <html><head><meta charset="utf-8"><style>
   html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #120b07; }
   .wrap { position: relative; width: 1200px; height: 630px; overflow: hidden;
@@ -15,21 +15,21 @@
     box-shadow: inset 0 0 0 3px rgba(255,255,255,.06), inset 0 20px 90px rgba(0,0,0,.45); }
   .area { position: absolute; left: 50%; bottom: 52px; width: 620px; height: 160px; transform: translateX(-50%);
     border-radius: 50% 50% 0 0 / 100% 100% 0 0; background: rgba(229,188,101,.07); border-top: 2px solid rgba(229,188,101,.25); }
-  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -54%); text-align: center; }
-  .logo { display: flex; justify-content: center; height: 230px; margin-bottom: 6px; }
-  .lc { width: 150px; height: 210px; margin: 0 -16px; border-radius: 16px; position: relative; color: #1b1b1f;
+  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; }
+  .logo { display: flex; justify-content: center; height: 330px; margin-bottom: 0; }
+  .lc { width: 205px; height: 287px; margin: 0 -44px; border-radius: 20px; position: relative; color: #1b1b1f;
     background: linear-gradient(170deg, #fffdf8, #efe8da);
-    box-shadow: 0 22px 40px rgba(0,0,0,.55), inset 0 0 0 2px rgba(0,0,0,.08);
+    box-shadow: 0 24px 44px rgba(0,0,0,.6), inset 0 0 0 3px rgba(0,0,0,.1);
     transform-origin: 50% 125%; }
-  .lc b { position: absolute; left: 16px; top: 12px; font: 700 62px/1 Georgia, serif; }
-  .lc i { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); font-style: normal; font-size: 84px; }
+  .lc b { position: absolute; left: 20px; top: 14px; font: 700 92px/1 Georgia, serif; }
+  .lc i { position: absolute; left: 56%; top: 62%; transform: translate(-50%, -50%); font-style: normal; font-size: 120px; }
   .lc .br { position: absolute; right: 16px; bottom: 12px; font: 700 62px/1 Georgia, serif; transform: rotate(180deg); }
   .lc.red { color: #c41f30; }
   .lc:nth-child(1) { transform: rotate(-14deg); }
-  .lc:nth-child(2) { transform: translateY(-10px); z-index: 1; }
+  .lc:nth-child(2) { transform: translateY(-14px); z-index: 1; }
   .lc:nth-child(3) { transform: rotate(14deg); }
-  h1 { margin: 0; font: italic 700 96px/1 Georgia, serif; color: #e5bc65; letter-spacing: .02em;
-    text-shadow: 0 3px 0 rgba(0,0,0,.35), 0 0 30px rgba(229,188,101,.35); }
+  h1 { margin: -6px 0 0; font: italic 700 150px/1 Georgia, serif; color: #e5bc65; letter-spacing: .02em;
+    text-shadow: 0 4px 0 rgba(0,0,0,.45), 0 0 36px rgba(229,188,101,.35); }
   p { margin: 12px 0 0; font: 500 30px/1.3 "Segoe UI", system-ui, sans-serif; color: #f7f0e3; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
   /* a few loose cards lying on the felt, for atmosphere */
   .loose { position: absolute; width: 96px; height: 134px; border-radius: 11px; box-shadow: 0 12px 24px rgba(0,0,0,.45); }
@@ -52,6 +52,5 @@
       <div class="lc"><b>O</b><i>&#9827;&#xFE0E;</i></div>
     </div>
     <h1>Mao</h1>
-    <p>A shared card table. No rules, no buttons.</p>
   </div>
 </div></body></html>
