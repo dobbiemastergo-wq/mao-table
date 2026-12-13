@@ -39,6 +39,7 @@
     <div id="createBox">
       <button id="createBtn" class="btn primary">Create a new table</button>
       <label class="check"><input type="checkbox" id="pubIn"> List it in the public lobby, so anyone can join</label>
+      <input id="tnameIn" class="tname" maxlength="30" placeholder="Table name (optional), e.g. Friday Mao" autocomplete="off" hidden>
       <div class="or"><span>or join a table</span></div>
       <div class="row">
         <input id="codeIn" maxlength="60" placeholder="Room code or link" autocapitalize="characters" autocomplete="off" enterkeyhint="go">
@@ -84,12 +85,12 @@
     </button>
   </div>
   <div id="hudR" class="hud">
-    <button id="themeBtn" class="hbtn icon" title="Table settings" aria-label="Table settings">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/></svg>
+    <button id="themeBtn" class="hbtn" title="Table settings: name, theme, next deal, public lobby" aria-label="Table settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span>Table</span>
     </button>
-    <button id="soundBtn" class="hbtn icon" title="Your settings: volume and card size" aria-label="Your settings">
-      <svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
-      <svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5"/></svg>
+    <button id="soundBtn" class="hbtn" title="Your settings: name, colour, volume, card size, leave" aria-label="Your settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><span>You</span>
+      <svg class="off" viewBox="0 0 24 24" aria-label="sound off"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5"/></svg>
     </button>
     <button id="helpBtn" class="hbtn icon" title="How to move the cards" aria-label="How to move the cards">?</button>
     <button id="restartBtn" class="hbtn" title="Restart the round">
@@ -98,6 +99,8 @@
   </div>
   <div id="themes" class="popover" hidden>
     <div class="ptitle">Table settings<span>for everyone at the table</span></div>
+    <div class="psub">Table name</div>
+    <input id="tableName" class="pin" maxlength="30" placeholder="No name: shown as the host's table" autocomplete="off" enterkeyhint="done">
     <div class="psub">Theme</div>
     <div class="swatches">
       <button data-theme="classic"><i></i>Classic</button>
@@ -127,10 +130,13 @@
     </div>
   </div>
   <div id="mine" class="popover" hidden>
-    <div class="ptitle">Your settings<span>only on this device</span></div>
-    <div class="psub">Volume</div>
+    <div class="ptitle">Your settings</div>
+    <div class="psub">Your name and colour <span>(everyone sees these)</span></div>
+    <input id="myName" class="pin" maxlength="20" autocomplete="nickname" enterkeyhint="done" aria-label="Your name">
+    <div class="pcols" id="myColors"></div>
+    <div class="psub">Volume <span>(only on this device)</span></div>
     <div class="vol"><button id="muteBtn" class="hbtn icon" aria-label="Sound on or off"><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5"/></svg></button><input type="range" id="volIn" min="0" max="100" step="5" aria-label="Volume"><b id="volOut"></b></div>
-    <div class="psub">Card size</div>
+    <div class="psub">Card size <span>(only on this device)</span></div>
     <div class="counts" id="sizeBtns"><button data-size="1">Normal</button><button data-size="1.15">Large</button><button data-size="1.3">Extra large</button></div>
     <button id="leaveBtn" class="btn danger">Leave this table</button>
   </div>
@@ -166,7 +172,7 @@
       <ul class="moves">
         <li><span class="g"><b class="m">Drag</b><b class="t">Drag one finger</b></span><span>Take the top card of a stack, or move a card</span></li>
         <li><span class="g"><b class="m">Flick</b><b class="t">Flick</b></span><span>Let go mid-move to throw a card. It bounces off other players' areas.</span></li>
-        <li><span class="g"><b class="m">Double-click</b><b class="t">Double-tap</b></span><span>Your hand: sort it (again to undo). A stack: spread its top cards (how many: palette menu).</span></li>
+        <li><span class="g"><b class="m">Double-click</b><b class="t">Double-tap</b></span><span>Your hand: sort it (again to undo). A stack: spread its top cards (how many: Table menu).</span></li>
         <li><span class="g"><b class="m">Right-drag</b><b class="t">Drag two fingers</b></span><span>Move a whole stack</span></li>
         <li><span class="g"><b class="m">Press &amp; hold</b><b class="t">Press &amp; hold</b></span><span>Shuffle a stack while you hold. The top card comes off, facing the same way.</span></li>
         <li><span class="g"><b class="m">Wheel</b><b class="t">Pinch</b></span><span>Zoom in. Double-tap empty felt to zoom out.</span></li>

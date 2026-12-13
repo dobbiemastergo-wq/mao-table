@@ -307,6 +307,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .hbtn .off, .hbtn.muted .on { display: none; }
 .hbtn.muted .off { display: block; }
 .hbtn.muted { color: #e9a196; }
+#soundBtn.muted { color: var(--ink); }            /* the You button stays normal; only its small speaker shows sound is off */
+#soundBtn.muted.on { color: var(--gold); }
+#soundBtn .off { width: 13px; height: 13px; color: #e9a196; margin-left: -1px; }
 @media (max-width: 420px) { .hbtn span { display: none; } .hbtn { padding: 7px 8px; } }
 #banner {
   position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 6;
@@ -453,3 +456,18 @@ body.touch .moves .m { display: none !important; }
 .face.jk .jks { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 58px; height: 58px; }
 .face.jk.red { color: var(--red); }
 .face.jk:not(.red) { color: #1b1b1f; }
+
+/* table name on the start page, and text fields inside the settings menus */
+.tname { margin-top: 10px; }
+.popover .pin { height: 40px; font-size: 15px; margin: 2px 0 4px; }
+.psub span { text-transform: none; letter-spacing: 0; opacity: .75; }
+/* your colour: the ones other players have are dimmed and can't be picked */
+.pcols { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.pcols button {
+  width: 30px; height: 30px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .18); background: var(--c);
+  cursor: pointer; padding: 0; box-shadow: inset 0 -3px 6px rgba(0, 0, 0, .25);
+}
+.pcols button.cur { border-color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, .25), inset 0 -3px 6px rgba(0, 0, 0, .25); }
+.pcols button:disabled { opacity: .22; cursor: not-allowed; }
+.pcols button:not(:disabled):not(.cur):hover { transform: scale(1.1); }
+#lobbyList .who span i { font-style: normal; color: var(--gold); opacity: .85; }

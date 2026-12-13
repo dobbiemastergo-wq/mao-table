@@ -319,6 +319,47 @@ async function join(code, name) { const c = client(name); await c.open; c.send({
     ok(!(await lobby()).some((t) => t.code === code), 'made private again: gone from the lobby');
     for (const c of [H, S2, PB, ...extra]) try { c.ws.close(); } catch (_) {}
   }
+  console.log('Table names, changing your name and colour');
+  {
+    const http = require('http');
+    const getText = (path) => new Promise((res) => http.get(URL.replace('ws://', 'http://').replace('/ws', path), (r) => { let b = ''; r.on('data', (d) => b += d); r.on('end', () => res(b)); }));
+    const N1 = client('N1'); await N1.open; N1.send({ t: 'create', name: 'Iris', pub: true, tname: '  Friday   <b>Mao</b>  ' }); await sleep(120);
+    const code = N1.room, N2 = await join(code, 'Jens');
+    ok(N1.last('snap').cfg.name === 'Friday bMao/b' && Array.isArray(N1.last('snap').colors) && N1.last('snap').colors.length === 10, 'a table name is cleaned up when the table is made; players get the colour list');
+    let lb = JSON.parse(await getText('/api/lobby')).find((t) => t.code === code);
+    ok(lb && lb.name === 'Friday bMao/b' && lb.host === 'Iris', 'the lobby shows the table name and the host');
+    N2.send({ t: 'cfg', key: 'name', value: 'Friday "Mao" & co' }); await sleep(80);
+    ok(N1.last('cfg').cfg.name === 'Friday "Mao" & co' && N1.last('cfg').key === 'name' && N1.last('cfg').byId === N2.id, 'anyone can rename the table, and everyone hears it');
+    const page = await getText('/r/' + code);
+    ok(page.includes('content="Come sit at Friday &quot;Mao&quot; &amp; co (' + code + ')"'), 'the invite preview uses the table name, safely escaped');
+    N2.send({ t: 'cfg', key: 'name', value: 42 }); await sleep(60);
+    ok(N1.last('cfg').cfg.name === 'Friday "Mao" & co', 'a table name that is not text is ignored');
+    N2.send({ t: 'cfg', key: 'name', value: 'x'.repeat(50) }); await sleep(60);
+    ok(N1.last('cfg').cfg.name.length === 30, 'table names stop at 30 characters');
+    // your own name
+    N2.send({ t: 'me', name: 'Jens Peter' }); await sleep(80);
+    ok(N1.players.find((p) => p.id === N2.id).name === 'Jens Peter' && N1.last('renamed') && N1.last('renamed').from === 'Jens' && N1.last('renamed').to === 'Jens Peter', 'renaming yourself updates everyone and tells them the old and new name');
+    ok(!N2.last('renamed'), 'the one who renamed is not told about it as news');
+    N2.send({ t: 'me', name: 'iris' }); await sleep(80);
+    ok(N1.players.find((p) => p.id === N2.id).name === 'iris 2', 'taking a name someone already has adds a number');
+    N1.send({ t: 'me', name: 'Iris' }); await sleep(80);
+    ok(N1.players.find((p) => p.id === N1.id).name === 'Iris', 'keeping your own name (different capitals only) is not a clash with yourself');
+    N2.send({ t: 'me', name: '   ' }); await sleep(80);
+    ok(N1.players.find((p) => p.id === N2.id).name === 'iris 2', 'an empty name is ignored');
+    // your colour
+    const c1 = N1.players.find((p) => p.id === N1.id).color, colors = N1.last('snap').colors;
+    const free = colors.find((c) => !N1.players.some((p) => p.color === c));
+    N2.send({ t: 'me', color: c1 }); await sleep(80);
+    ok(N1.players.find((p) => p.id === N2.id).color !== c1, "you can't take a colour someone else has");
+    N2.send({ t: 'me', color: '#123456' }); await sleep(80);
+    ok(colors.includes(N1.players.find((p) => p.id === N2.id).color), 'only colours from the list are allowed');
+    N2.send({ t: 'me', color: free }); await sleep(80);
+    ok(N1.players.find((p) => p.id === N2.id).color === free, 'a free colour can be taken, and everyone sees it');
+    N2.ws.close(); await sleep(120);
+    N1.send({ t: 'me', color: free }); await sleep(80);
+    ok(N1.players.find((p) => p.id === N1.id).color === c1, "an away player's colour stays theirs too");
+    for (const c of [N1]) try { c.ws.close(); } catch (_) {}
+  }
   console.log('Missing room');
   const Z = client('Zed'); await Z.open; Z.send({ t: 'join', room: 'QQQQQ', name: 'Zed' }); await sleep(80);
   ok(Z.last('err') && Z.last('err').code === 'noroom', 'unknown room -> noroom');

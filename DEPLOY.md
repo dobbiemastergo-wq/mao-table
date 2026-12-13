@@ -70,14 +70,14 @@ Render (the free hosting) reads the code from GitHub. GitHub is just the storage
 | Take the top card of a stack / move a card | drag with the left mouse button | drag with one finger |
 | Throw a card (it slides on, and bounces off other players' areas) | let go of the card while still moving fast | flick it |
 | Sort your hand by suit and rank (do it again to undo) | double-click your hand | double-tap your hand |
-| Spread the top cards of a stack for 8 seconds, so everyone can see them (how many: palette menu, 2 to 6) | double-click the stack | double-tap the stack |
+| Spread the top cards of a stack for 8 seconds, so everyone can see them (how many: **Table** menu, 2 to 6) | double-click the stack | double-tap the stack |
 | Move a whole stack | drag with the **right** mouse button | drag with **two fingers** |
 | Shuffle a stack (the top card comes off and lies next to it, facing the same way; everything under it turns face down and is shuffled) | press and **hold** the left button on it | press and **hold** one finger on it |
 | Zoom / move the view | mouse wheel, drag on empty table | pinch / drag on empty table, double-tap to reset |
-| New round (collect, shuffle, deal: 7 each unless changed in the palette menu) | **Restart** (top right) | same |
+| New round (collect, shuffle, deal: 7 each unless changed in the **Table** menu) | **Restart** (top right) | same |
 | Show these controls again | **?** (top right) | same |
-| Your own settings: volume, card size, leave the table | speaker (top right) | same |
-| Table settings for everyone: theme, spread size, decks, cards each, jokers, public lobby | palette (top right) | same |
+| Your own settings: your name and colour, volume, card size, leave the table | **You** (top right) | same |
+| Table settings for everyone: table name, theme, spread size, decks, cards each, jokers, public lobby | **Table** (top right) | same |
 | Give an away player's seat away (their cards go under the biggest stack) | click their greyed-out name | tap it |
 | Invite friends | **Invite** copies the link | **Invite** opens the share menu (WhatsApp and so on) |
 | Join someone's public table | **Public tables** on the start page | same |

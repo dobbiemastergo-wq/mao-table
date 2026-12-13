@@ -79,7 +79,7 @@ function newCode() {
 }
 function newRoom() {
   const room = { code: newCode(), players: [], ents: new Map(), z: 1, emptySince: null, theme: 'classic', spreadN: 3,
-    cfg: { decks: 'auto', hand: 7, jokers: false, pub: false } }; // table settings for the next deal, and the public lobby
+    cfg: { decks: 'auto', hand: 7, jokers: false, pub: false, name: '' } }; // table settings for the next deal, and the public lobby
   rooms.set(room.code, room);
   addPile(room, 0, 0, makeDeck(1)); // a face-down deck to start with; Restart deals
   return room;
@@ -149,12 +149,12 @@ function emit(room, ents, removed) {
 function playerList(room) { return room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, on: p.on })); }
 function broadcastPlayers(room) { for (const p of room.players) if (p.on) send(p, { t: 'pl', players: playerList(room) }); }
 function snap(room, p, extra) {
-  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, theme: room.theme, spreadN: room.spreadN, cfg: room.cfg, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
+  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, theme: room.theme, spreadN: room.spreadN, cfg: room.cfg, colors: COLORS, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
 }
 
 // Two players with the same name would be confusing: the second Sofie becomes "Sofie 2".
-function uniqueName(room, name) {
-  const taken = new Set(room.players.map((p) => p.name.toLowerCase()));
+function uniqueName(room, name, self) {
+  const taken = new Set(room.players.filter((p) => p !== self).map((p) => p.name.toLowerCase()));
   if (!taken.has(name.toLowerCase())) return name;
   for (let k = 2; ; k++) {
     const suffix = ' ' + k, cand = name.slice(0, 20 - suffix.length).trimEnd() + suffix;
@@ -188,7 +188,8 @@ function attach(ws, room, p) {
   snap(room, p);
   broadcastPlayers(room);
 }
-function cleanName(n) { return String(n || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 20); }
+function cleanName(n, max = 20) { return String(n || '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max).trim(); }
+const TABLE_NAME_MAX = 30;
 
 // ---- Actions --------------------------------------------------------------------
 function restart(room, by) {
@@ -341,6 +342,7 @@ function handle(ws, m) {
     const name = cleanName(m.name) || 'Player';
     const room = newRoom();
     room.cfg.pub = !!m.pub;
+    room.cfg.name = cleanName(m.tname, TABLE_NAME_MAX);
     attach(ws, room, addPlayer(room, name));
     return;
   }
@@ -460,10 +462,25 @@ function handle(ws, m) {
       if (k === 'decks') { if (!DECK_CHOICES.includes(v)) return; }
       else if (k === 'hand') { v = Math.round(+v); if (!(v >= HAND_MIN && v <= HAND_MAX)) return; }
       else if (k === 'jokers' || k === 'pub') { if (typeof v !== 'boolean') return; }
+      else if (k === 'name') { if (typeof v !== 'string') return; v = cleanName(v, TABLE_NAME_MAX); }
       else return;
       if (room.cfg[k] === v) return;
       room.cfg[k] = v;
       for (const q of room.players) if (q.on) send(q, { t: 'cfg', cfg: room.cfg, key: k, by: p.name, byId: p.id });
+      break;
+    }
+    case 'me': { // change your own name and/or colour while seated
+      let changed = false;
+      if (m.name !== undefined) {
+        const nm = cleanName(m.name);
+        if (nm && nm !== p.name) { const was = p.name; p.name = uniqueName(room, nm, p); if (p.name !== was) { changed = true; for (const q of room.players) if (q.on && q !== p) send(q, { t: 'renamed', id: p.id, from: was, to: p.name }); } }
+      }
+      if (m.color !== undefined) {
+        const free = COLORS.includes(m.color) && !room.players.some((q) => q !== p && q.color === m.color); // someone else's colour stays theirs
+        if (free && m.color !== p.color) { p.color = m.color; changed = true; }
+      }
+      if (changed) broadcastPlayers(room);
+      else send(p, { t: 'pl', players: playerList(room) }); // put the form back to what the table has
       break;
     }
     case 'kick': { // take an away player's seat away (only while they are away)
@@ -505,14 +522,16 @@ function onClose(ws) {
 // ---- HTTP + WebSocket --------------------------------------------------------------
 // Link previews need full addresses, so the page gets this site's own address filled in (whichever
 // domain it was opened on). An invite link's preview names the table.
+const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function pagePreview(data, req, code) {
   const host = /^[A-Za-z0-9.:-]{1,253}$/.test(req.headers.host || '') ? req.headers.host : 'localhost';
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http';
   const origin = proto + '://' + host;
   let html = data.toString('utf8').split('__ORIGIN__').join(origin);
   if (code) {
+    const room = rooms.get(code), tn = room && room.cfg.name ? esc(room.cfg.name) : '';
     html = html
-      .replace('<meta property="og:title" content="Mao table">', `<meta property="og:title" content="Come sit at my Mao table (${code})">`)
+      .replace('<meta property="og:title" content="Mao table">', `<meta property="og:title" content="${tn ? `Come sit at ${tn} (${code})` : `Come sit at my Mao table (${code})`}">`)
       .replace('<meta property="og:description" content="A shared card table for playing Mao with friends.">',
         '<meta property="og:description" content="Tap to take a seat. A shared card table: no rules, no buttons.">')
       .replace('<meta property="og:url" content="' + origin + '/">', `<meta property="og:url" content="${origin}/r/${code}">`);
@@ -529,7 +548,7 @@ const server = http.createServer((req, res) => {
       if (!room.cfg.pub) continue;
       const online = room.players.filter((p) => p.on);
       if (!online.length) continue;
-      list.push({ code: room.code, host: online[0].name, players: room.players.length, online: online.length, max: MAX_PLAYERS });
+      list.push({ code: room.code, name: room.cfg.name, host: online[0].name, players: room.players.length, online: online.length, max: MAX_PLAYERS });
     }
     list.sort((a, b) => b.online - a.online);
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });

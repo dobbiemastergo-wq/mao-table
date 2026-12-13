@@ -148,7 +148,7 @@
     sock.onopen = () => {
       backoff = 400;
       const tok = intent.room ? store.get('tok.' + intent.room) : null;
-      if (intent.create && !intent.room) sendMsg({ t: 'create', name: intent.name, pub: !!intent.pub });
+      if (intent.create && !intent.room) sendMsg({ t: 'create', name: intent.name, pub: !!intent.pub, tname: intent.tname || '' });
       else sendMsg({ t: 'join', room: intent.room, token: tok, name: intent.name });
     };
     sock.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (_) { return; } onMsg(m); };
@@ -212,11 +212,14 @@
           hand: () => `the next deal to give ${c.hand} ${c.hand === 1 ? 'card' : 'cards'} each`,
           jokers: () => `jokers ${c.jokers ? 'on' : 'off'} for the next deal`,
           pub: () => null,
+          name: () => null,
         }[m.key]();
-        if (m.key === 'pub') toast(`${who} made this table ${c.pub ? 'public: anyone on the site can join it' : 'private again'}`);
+        if (m.key === 'name') toast(c.name ? `${who} named the table “${c.name}”` : `${who} removed the table's name`);
+        else if (m.key === 'pub') toast(`${who} made this table ${c.pub ? 'public: anyone on the site can join it' : 'private again'}`);
         else toast(`${who} set ${what}`);
         break;
       }
+      case 'renamed': toast(`${m.from} is now called ${m.to}`); break;
       case 'gone':
         toast(m.by ? `${m.byId === me ? 'You' : m.by} gave ${m.name}'s seat away` : `${m.name} left the table`);
         break;
@@ -259,7 +262,7 @@
     if (!n) { $('landErr').textContent = 'Please enter your name first.'; $('nameIn').focus(); return null; }
     $('landErr').textContent = ''; return n;
   }
-  $('createBtn').onclick = () => { const name = getName(); if (!name) return; intent = { create: true, name, pub: $('pubIn').checked }; stopped = false; connect(); };
+  $('createBtn').onclick = () => { const name = getName(); if (!name) return; intent = { create: true, name, pub: $('pubIn').checked, tname: $('pubIn').checked ? $('tnameIn').value.trim() : '' }; stopped = false; connect(); };
   function joinCode(code) { const name = getName(); if (!name) return; intent = { room: code, name }; stopped = false; connect(); }
   $('joinBtn').onclick = () => {
     const raw = $('codeIn').value.trim(); const mm = raw.match(/([A-Za-z0-9]{5})\/?(\?.*)?$/);
@@ -267,6 +270,8 @@
     joinCode(mm[1].toUpperCase());
   };
   $('codeIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
+  $('pubIn').onchange = () => { $('tnameIn').hidden = !$('pubIn').checked; if ($('pubIn').checked) $('tnameIn').focus(); };
+  $('tnameIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('createBtn').click(); });
   $('nameIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') (linkCode ? $('joinRoomBtn') : $('createBtn')).click(); });
   $('joinRoomBtn').onclick = () => joinCode(linkCode);
 
@@ -292,9 +297,10 @@
     for (const t of list) {
       const li = document.createElement('li');
       const who = document.createElement('div'); who.className = 'who';
-      const b = document.createElement('b'); b.textContent = `${t.host}'s table`;
+      const b = document.createElement('b'); b.textContent = t.name || `${t.host}'s table`;
       const sp = document.createElement('span');
-      sp.textContent = `${t.online} playing` + (t.players > t.online ? `, ${t.players - t.online} away` : '') + (t.players >= t.max ? ' · full' : '');
+      if (t.name) { const hi = document.createElement('i'); hi.textContent = t.host + ' · '; sp.appendChild(hi); }
+      sp.append(`${t.online} playing` + (t.players > t.online ? `, ${t.players - t.online} away` : '') + (t.players >= t.max ? ' · full' : ''));
       who.append(b, sp);
       const btn = document.createElement('button'); btn.className = 'btn'; btn.textContent = 'Join';
       btn.disabled = t.players >= t.max;
@@ -343,7 +349,35 @@
     for (const b of [$('soundBtn'), $('muteBtn')]) b.classList.toggle('muted', snd.muted);
     $('volIn').value = Math.round(snd.volume * 100); $('volOut').textContent = snd.muted ? 'Off' : Math.round(snd.volume * 100) + '%';
   }
-  function showMine(on) { $('mine').hidden = !on; $('soundBtn').classList.toggle('on', on); if (on) showThemes(false); }
+  function showMine(on) { $('mine').hidden = !on; $('soundBtn').classList.toggle('on', on); if (on) { showThemes(false); renderMe(); } }
+  let colors = [];
+  function renderMe() {
+    const p = pById(me); if (!p) return;
+    if (document.activeElement !== $('myName')) $('myName').value = p.name;
+    const box = $('myColors');
+    if (box.childElementCount !== colors.length) {
+      box.textContent = '';
+      for (const c of colors) {
+        const b = document.createElement('button'); b.style.setProperty('--c', c); b.dataset.c = c;
+        b.onclick = () => { if (!b.disabled && !b.classList.contains('cur')) sendMsg({ t: 'me', color: c }); };
+        box.appendChild(b);
+      }
+    }
+    for (const b of box.children) {
+      const owner = players.find((q) => q.color === b.dataset.c && q.id !== me);
+      b.classList.toggle('cur', b.dataset.c === p.color);
+      b.disabled = !!owner;
+      b.title = owner ? `${owner.name} has this colour` : b.dataset.c === p.color ? 'Your colour' : 'Take this colour';
+      b.setAttribute('aria-label', b.title);
+    }
+  }
+  onCommit($('myName'), (cancel) => {
+    const p = pById(me); if (!p) return;
+    const v = $('myName').value.replace(/\s+/g, ' ').trim();
+    if (cancel || !v || v === p.name) { $('myName').value = p.name; return; }
+    store.set('name', v);
+    sendMsg({ t: 'me', name: v });
+  });
   $('soundBtn').onclick = () => showMine($('mine').hidden);
   $('volIn').oninput = () => { const v = +$('volIn').value / 100; if (v > 0) lastVol = v; snd.setVolume(v); showSound(); syncShuffleSound(); };
   $('volIn').onchange = () => { if (!snd.muted) snd.place(0.8); };
@@ -381,9 +415,21 @@
     for (const b of document.querySelectorAll('#deckBtns [data-decks]')) b.classList.toggle('cur', String(cfg.decks) === b.dataset.decks);
     $('handN').textContent = cfg.hand; $('handMinus').disabled = cfg.hand <= 1; $('handPlus').disabled = cfg.hand >= 15;
     $('jokerBtn').setAttribute('aria-checked', String(!!cfg.jokers)); $('pubBtn').setAttribute('aria-checked', String(!!cfg.pub));
+    if (document.activeElement !== $('tableName')) $('tableName').value = cfg.name || '';
+    document.title = cfg.name ? `${cfg.name} · Mao` : 'Mao table';
     $('restartText').textContent = `Every card is collected and shuffled, and everyone at the table gets ${cfg.hand} new ${cfg.hand === 1 ? 'card' : 'cards'}. Players who are away lose their seat.`;
   }
   const setCfg = (key, value) => sendMsg({ t: 'cfg', key, value });
+  // text fields send when you press Enter or leave them
+  function onCommit(el, fn) {
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } else if (e.key === 'Escape') { el.dataset.cancel = '1'; el.blur(); } });
+    el.addEventListener('blur', () => { const cancel = el.dataset.cancel; delete el.dataset.cancel; fn(cancel); });
+  }
+  onCommit($('tableName'), (cancel) => {
+    const v = $('tableName').value.replace(/\s+/g, ' ').trim();
+    if (cancel || v === (cfg.name || '')) { $('tableName').value = cfg.name || ''; return; }
+    setCfg('name', v);
+  });
   for (const b of document.querySelectorAll('#deckBtns [data-decks]')) b.onclick = () => setCfg('decks', b.dataset.decks === 'auto' ? 'auto' : +b.dataset.decks);
   $('handMinus').onclick = () => setCfg('hand', cfg.hand - 1);
   $('handPlus').onclick = () => setCfg('hand', cfg.hand + 1);
@@ -426,6 +472,8 @@
     if (seatAng.has(me)) vr = seatAng.get(me).cur;
     updateWarp();
     buildSeatLabels();
+    areasDirty = true; kick(); // colours may have changed
+    if (!$('mine').hidden) renderMe();
   }
   const pById = (id) => players.find((p) => p.id === id);
   function animateSeats(dt) {
@@ -716,6 +764,7 @@
 
   function onSnap(m) {
     me = m.you; roomCode = m.room;
+    if (m.colors) colors = m.colors;
     applyTheme(m.theme); applySpreadN(m.spreadN); applyCfg(m.cfg);
     cancelGesture();
     for (const e of ents.values()) e.el.remove();
