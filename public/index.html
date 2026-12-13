@@ -54,6 +54,7 @@
     <div id="world">
       <div id="rim"><div id="felt"><div id="feltMark">Mao</div></div></div>
       <svg id="areas" xmlns="http://www.w3.org/2000/svg"></svg>
+      <svg id="trails" xmlns="http://www.w3.org/2000/svg" width="1" height="1" stroke-linecap="round"></svg>
       <div id="ents"></div>
     </div>
     <div id="labels"></div>
@@ -65,7 +66,7 @@
     </button>
   </div>
   <div id="hudR" class="hud">
-    <button id="themeBtn" class="hbtn icon" title="Table theme" aria-label="Table theme">
+    <button id="themeBtn" class="hbtn icon" title="Table settings" aria-label="Table settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/></svg>
     </button>
     <button id="soundBtn" class="hbtn icon" title="Sound is on" aria-label="Sound on or off">
@@ -78,13 +79,19 @@
     </button>
   </div>
   <div id="themes" class="popover" hidden>
-    <div class="ptitle">Table theme<span>everyone sees it</span></div>
+    <div class="ptitle">Table settings<span>for everyone at the table</span></div>
+    <div class="psub">Theme</div>
     <div class="swatches">
       <button data-theme="classic"><i></i>Classic</button>
       <button data-theme="midnight"><i></i>Midnight</button>
       <button data-theme="casino"><i></i>Casino</button>
       <button data-theme="cabin"><i></i>Cabin</button>
       <button data-theme="neon"><i></i>Neon</button>
+    </div>
+    <div class="psub">Spreading a stack shows the top</div>
+    <div class="counts">
+      <button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button><button data-n="6">6</button>
+      <span>cards</span>
     </div>
   </div>
   <div id="banner" hidden><span class="dotpulse"></span>Reconnecting&hellip;</div>
@@ -107,9 +114,11 @@
       <p class="hint">Everything works like a real table. Nothing is automatic except shuffling and restarting.</p>
       <ul class="moves">
         <li><span class="g"><b class="m">Drag</b><b class="t">Drag one finger</b></span><span>Take the top card of a stack, or move a card</span></li>
+        <li><span class="g"><b class="m">Flick</b><b class="t">Flick</b></span><span>Let go mid-move to throw a card. It bounces off other players' areas.</span></li>
+        <li><span class="g"><b class="m">Double-click</b><b class="t">Double-tap</b></span><span>Your hand: sort it (again to undo). A stack: spread its top cards (how many: palette menu).</span></li>
         <li><span class="g"><b class="m">Right-drag</b><b class="t">Drag two fingers</b></span><span>Move a whole stack</span></li>
-        <li><span class="g"><b class="m">Press &amp; hold</b><b class="t">Press &amp; hold</b></span><span>Shuffle a stack for as long as you hold. The top card comes off, facing the same way.</span></li>
-        <li><span class="g"><b class="m">Wheel</b><b class="t">Pinch</b></span><span>Zoom in on the table. Double-tap empty felt to zoom back out.</span></li>
+        <li><span class="g"><b class="m">Press &amp; hold</b><b class="t">Press &amp; hold</b></span><span>Shuffle a stack while you hold. The top card comes off, facing the same way.</span></li>
+        <li><span class="g"><b class="m">Wheel</b><b class="t">Pinch</b></span><span>Zoom in. Double-tap empty felt to zoom out.</span></li>
       </ul>
       <p class="hint small">Cards in your coloured area are your hand: only you see their faces and only you can touch them. Drop cards for someone else on the felt in front of their area. Everyone sees a dot where your mouse or finger is, so you can point at things.</p>
       <button id="helpClose" class="btn primary">Got it</button>

@@ -142,6 +142,82 @@ async function join(code, name) { const c = client(name); await c.open; c.send({
   C.send({ t: 'sh', id: deck.id, on: 0 }); await sleep(60);
   ok([A, B, C].every((c, i) => seenValues(c, mark[i]).length === 0), 'no values in any message when shuffling a face-down stack');
 
+  console.log('Spread the top cards of a stack');
+  {
+    const top2 = mine(A)[0];
+    A.send({ t: 'grab', id: top2.id }); await sleep(40);
+    A.send({ t: 'drop', id: top2.id, x: lifted.x, y: lifted.y, onto: lifted.id }); await sleep(80);
+    mark = [A, B, C].map((c) => c.msgs.length);
+    B.send({ t: 'spr', id: lifted.id }); await sleep(80);
+    const L = A.ents.get(lifted.id);
+    ok(L.n === 2 && L.v === top2.v && Array.isArray(L.sp) && L.sp.length === 1 && L.sp[0] === play.v, 'everyone sees the card under the top of a face-up stack (' + (L.sp && L.sp.join()) + ')');
+    ok(C.ents.get(lifted.id).sp && C.ents.get(lifted.id).sp[0] === play.v, 'the spread is the same for everyone');
+    B.send({ t: 'spr', id: deck.id }); await sleep(80);
+    const D = A.ents.get(deck.id);
+    ok(D.sp && D.sp.length === 2 && D.sp.every((v) => v === null), 'a face-down stack spreads as backs only: no hidden values sent');
+    B.send({ t: 'take', pile: deck.id, tmp: 'sp1' }); await sleep(80);
+    ok(!A.ents.get(deck.id).sp, 'taking a card squares the stack up again');
+    const tk = B.last('took');
+    B.send({ t: 'drop', id: tk.id, x: deck.x, y: deck.y, onto: deck.id }); await sleep(80);
+    B.send({ t: 'spr', id: lifted.id }); await sleep(80);
+    ok(!A.ents.get(lifted.id).sp, 'double-clicking again squares it up');
+    C.send({ t: 'grab', id: deck.id }); await sleep(50); B.send({ t: 'spr', id: deck.id }); await sleep(60);
+    ok(!A.ents.get(deck.id).sp, "a stack someone is holding can't be spread");
+    C.send({ t: 'drop', id: deck.id, x: deck.x, y: deck.y }); await sleep(60);
+    ok(A.msgs.find((m) => m.t === 'snap').spreadN === 3, 'a spread shows 3 cards to start with');
+    C.send({ t: 'spreadn', n: 5 }); await sleep(60);
+    ok([A, B, C].every((c) => c.last('sn') && c.last('sn').n === 5 && c.last('sn').by === 'Cas'), 'anyone can change the spread size, and everyone is told');
+    B.send({ t: 'spr', id: deck.id }); await sleep(60);
+    ok(A.ents.get(deck.id).sp.length === 4 && C.ents.get(deck.id).sp.length === 4, 'now a spread shows the top 5 cards, for everyone');
+    B.send({ t: 'spr', id: deck.id }); await sleep(40);
+    const nSn = A.msgs.filter((m) => m.t === 'sn').length;
+    for (const bad of [1, 7, 'x', null, 3.7e9]) C.send({ t: 'spreadn', n: bad });
+    C.send({ t: 'spreadn', n: 5 }); await sleep(80);
+    ok(A.msgs.filter((m) => m.t === 'sn').length === nSn, 'sizes outside 2-6, nonsense and no-change are ignored');
+    C.send({ t: 'spreadn', n: 2 }); await sleep(40); B.send({ t: 'spr', id: deck.id }); await sleep(60);
+    ok(A.ents.get(deck.id).sp.length === 1, 'size 2 shows just the card under the top');
+    B.send({ t: 'spr', id: deck.id }); C.send({ t: 'spreadn', n: 3 }); await sleep(60);
+  }
+
+  console.log('Tidy a hand');
+  {
+    const hand = mine(B), n = hand.length;
+    mark = [A, B, C].map((c) => c.msgs.length);
+    const items = hand.map((e, k) => [e.id, Math.round((k - (n - 1) / 2) * 40), 830]).reverse();
+    B.send({ t: 'tidy', c: items }); await sleep(100);
+    const got = mine(B);
+    ok(items.every(([id, x, y]) => { const e = B.ents.get(id); return Math.abs(e.x - x) < 2 && Math.abs(e.y - y) < 2; }), 'Bob\'s cards moved to the new places');
+    ok(items.every(([id], i) => i === 0 || B.ents.get(id).z > B.ents.get(items[i - 1][0]).z), 'stacked in the order given');
+    ok(got.length === n && [...A.ents.values()].filter((e) => e.o === B.id).every((e) => e.v === null), 'still hidden from the others');
+    ok(seenValues(A, mark[0]).length === 0 && seenValues(C, mark[2]).length === 0, 'no values leaked by tidying');
+    const ann = mine(A)[0], ax = ann.x;
+    B.send({ t: 'tidy', c: [[ann.id, 0, 830]] }); await sleep(80);
+    ok(A.ents.get(ann.id).x === ax && A.ents.get(ann.id).o === A.id, "Bob can't rearrange Ann's hand");
+    B.send({ t: 'tidy', c: [[hand[0].id, 99999, -5]] }); await sleep(80);
+    const h0 = B.ents.get(hand[0].id), r0 = Math.hypot(h0.x, h0.y);
+    ok(r0 >= 760 && r0 <= 890 && h0.l === 1, 'wild positions are kept inside the area (r=' + Math.round(r0) + ')');
+    B.send({ t: 'tidy', c: 'x' }); B.send({ t: 'tidy', c: [[1, 2], null, ['nope', 0, 0]] }); await sleep(60);
+    ok(A.ws.readyState === 1 && B.ws.readyState === 1, 'bad tidy messages are ignored');
+  }
+
+  console.log('Thrown cards');
+  {
+    A.send({ t: 'take', pile: deck.id, tmp: 'fl' }); await sleep(60);
+    const tk = A.last('took');
+    A.send({ t: 'mv', id: tk.id, x: 100, y: 50, f: 1 }); await sleep(50);
+    ok(B.last('mv').f === 1 && B.last('mv').x === 100, 'others are told the card is flying (for the trail)');
+    A.send({ t: 'mv', id: tk.id, x: 120, y: 60 }); await sleep(50);
+    ok(B.last('mv').f === undefined, 'a normal drag is not a throw');
+    A.send({ t: 'drop', id: tk.id, x: 120, y: 60 }); await sleep(60);
+    ok(B.ents.get(tk.id) && B.ents.get(tk.id).h === null, 'the thrown card lands');
+    A.send({ t: 'grab', id: tk.id }); await sleep(40);
+    A.send({ t: 'mv', id: tk.id, x: 1200, y: -1200 }); await sleep(50);
+    ok(Math.hypot(B.last('mv').x, B.last('mv').y) <= 881, 'a card dragged past the edge stays on the table for everyone');
+    A.send({ t: 'drop', id: tk.id, x: -1100, y: 30 }); await sleep(60);
+    const off = B.ents.get(tk.id);
+    ok(off && Math.hypot(off.x, off.y) <= 881, 'and is put down on the felt, not off the table (r=' + Math.round(Math.hypot(off.x, off.y)) + ')');
+  }
+
   console.log('Table theme');
   A.send({ t: 'theme', name: 'neon' }); await sleep(80);
   ok(B.last('th') && B.last('th').theme === 'neon' && B.last('th').by === 'Ann' && C.last('th').theme === 'neon', 'a theme change reaches everyone');
@@ -155,6 +231,7 @@ async function join(code, name) { const c = client(name); await c.open; c.send({
   ok(mine(B).length === 8 && [...A.ents.values()].filter((e) => e.o === B.id).length === 8, "Bob's cards stay in his seat");
   const B2 = client('Bob'); await B2.open; B2.send({ t: 'join', room: A.room, token: bTok }); await sleep(150);
   ok(B2.msgs.find((m) => m.t === 'snap').theme === 'neon', 'someone rejoining gets the table theme');
+  ok(B2.msgs.find((m) => m.t === 'snap').spreadN === 3, 'and the spread size');
   ok(B2.id === B.id && mine(B2).map((e) => e.id).sort().join() === bCards && mine(B2).every((e) => e.v), 'Bob rejoins same seat with his cards');
 
   console.log('Restart removes away players, deck counts');

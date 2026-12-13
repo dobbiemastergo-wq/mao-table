@@ -68,10 +68,13 @@ Render (the free hosting) reads the code from GitHub. GitHub is just the storage
 | What | Computer | Phone |
 | --- | --- | --- |
 | Take the top card of a stack / move a card | drag with the left mouse button | drag with one finger |
+| Throw a card (it slides on, and bounces off other players' areas) | let go of the card while still moving fast | flick it |
+| Sort your hand by suit and rank (do it again to undo) | double-click your hand | double-tap your hand |
+| Spread the top cards of a stack for 8 seconds, so everyone can see them (how many: palette menu, 2 to 6) | double-click the stack | double-tap the stack |
 | Move a whole stack | drag with the **right** mouse button | drag with **two fingers** |
 | Shuffle a stack (the top card comes off and lies next to it, facing the same way; everything under it turns face down and is shuffled) | press and **hold** the left button on it | press and **hold** one finger on it |
 | Zoom / move the view | mouse wheel, drag on empty table | pinch / drag on empty table, double-tap to reset |
 | New round (collect, shuffle, deal 7 each) | **Restart** (top right) | same |
 | Show these controls again | **?** (top right) | same |
 | Sound on/off | speaker (top right) | same |
-| Change the table theme (for everyone) | palette (top right) | same |
+| Change the table theme and how many cards a spread shows (for everyone) | palette (top right) | same |

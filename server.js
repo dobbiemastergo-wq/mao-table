@@ -28,11 +28,13 @@ const MIME = {
 // an ellipse on screen, rotated so that its own seat is at the bottom.
 const R1 = 690;          // inner edge of a player's area
 const R2 = 985;          // outer edge of a player's area
-const TABLE_MAX = 925;   // furthest a card centre may lie from the middle
+const TABLE_MAX = 880;   // furthest a card centre may lie from the middle: the whole card stays on the felt
 const MAX_PLAYERS = 10;
 const SUITS = ['S', 'H', 'D', 'C'];
 const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const THEMES = ['classic', 'midnight', 'casino', 'cabin', 'neon'];
+const SPREAD_MIN = 2, SPREAD_MAX = 6; // how many top cards a spread stack shows: a table setting, 3 to start with
+const SPREAD_MS = 8000;   // and squares itself up again after 8 seconds
 const COLORS = ['#e8553f', '#3d8fe0', '#f2c230', '#3fbf6e', '#a66ee0', '#f08a2c', '#2ec4b6', '#ff77b7', '#9bd94a', '#d9d4c7'];
 
 const span = (n) => Math.min((2 * Math.PI / n) * 0.86, 1.4);
@@ -63,7 +65,7 @@ function newCode() {
   return c;
 }
 function newRoom() {
-  const room = { code: newCode(), players: [], ents: new Map(), z: 1, emptySince: null, theme: 'classic' };
+  const room = { code: newCode(), players: [], ents: new Map(), z: 1, emptySince: null, theme: 'classic', spreadN: 3 };
   rooms.set(room.code, room);
   addPile(room, 0, 0, makeDeck(1)); // a face-down deck to start with; Restart deals
   return room;
@@ -72,6 +74,9 @@ function addPile(room, x, y, cards, id) {
   const p = { kind: 'p', id: id || rid(), x, y, z: room.z++, cards, held: null, shuf: null };
   room.ents.set(p.id, p);
   return p;
+}
+function gather(e) { // a spread stack squares itself up again
+  if (e && e.kind === 'p' && e.spread) { e.spread = false; clearTimeout(e.spT); }
 }
 function seatIndex(room, pid) { return room.players.findIndex((p) => p.id === pid); }
 function areaAt(room, x, y, forPid) {
@@ -95,8 +100,8 @@ function clampArea(n, r, a) {
   a = clamp(a, -half + m, half - m);
   return [-r * Math.sin(a), r * Math.cos(a)];
 }
-function stripPoint(n, i, a) { // just inside a seat's area, on the strip towards the centre
-  const r = R1 - 88;
+function stripPoint(n, i, a) { // on the felt right in front of a seat's area (clear of it even on a narrow phone)
+  const r = R1 - 115;
   return rot(-r * Math.sin(a), r * Math.cos(a), phi(i, n));
 }
 function clampTable(x, y) {
@@ -117,7 +122,10 @@ function view(e, pid) {
     return v;
   }
   const top = e.cards[e.cards.length - 1];
-  return { k: 'p', id: e.id, x: Math.round(e.x), y: Math.round(e.y), n: e.cards.length, h: e.held, s: e.shuf, z: e.z, v: top.up ? top.r + top.s : null };
+  const v = { k: 'p', id: e.id, x: Math.round(e.x), y: Math.round(e.y), n: e.cards.length, h: e.held, s: e.shuf, z: e.z, v: top.up ? top.r + top.s : null };
+  // spread out: the few cards right under the top one slide out, face-down ones stay face down
+  if (e.spread) v.sp = e.cards.slice(-e.spread, -1).reverse().map((c) => (c.up ? c.r + c.s : null));
+  return v;
 }
 
 function send(p, msg) { if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(msg)); }
@@ -127,7 +135,7 @@ function emit(room, ents, removed) {
 function playerList(room) { return room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, on: p.on })); }
 function broadcastPlayers(room) { for (const p of room.players) if (p.on) send(p, { t: 'pl', players: playerList(room) }); }
 function snap(room, p, extra) {
-  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, theme: room.theme, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
+  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, theme: room.theme, spreadN: room.spreadN, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
 }
 
 function addPlayer(room, name) {
@@ -176,9 +184,10 @@ function restart(room, by) {
     }
   }
   const top = deck.pop(); top.up = true;
-  addPile(room, -70, 0, deck);
-  addPile(room, 70, 0, [top]);
-  for (const p of room.players) snap(room, p, { deal: { x: -70, y: 0 }, by: by ? by.name : null });
+  // far enough apart that the two stacks don't overlap even on a narrow phone
+  addPile(room, -100, 0, deck);
+  addPile(room, 100, 0, [top]);
+  for (const p of room.players) snap(room, p, { deal: { x: -100, y: 0 }, by: by ? by.name : null });
   for (const e of room.ents.values()) delete e.d;
   broadcastPlayers(room);
 }
@@ -193,6 +202,7 @@ function dropEnt(room, p, e, x, y, onto) {
   if (e.kind === 'c') {
     if (tgt) {
       if (e.owner) e.card.up = true; // a card from your hand is played face up
+      gather(tgt);
       tgt.cards.push(e.card); tgt.z = room.z++;
       room.ents.delete(e.id);
       emit(room, [tgt], [{ id: e.id, into: tgt.id }]);
@@ -209,6 +219,7 @@ function dropEnt(room, p, e, x, y, onto) {
     }
   } else {
     if (tgt) {
+      gather(tgt);
       for (const c of e.cards) tgt.cards.push(c);
       tgt.z = room.z++;
       room.ents.delete(e.id);
@@ -300,6 +311,7 @@ function handle(ws, m) {
     case 'grab': { // whole entity: own hand card, single table card, or whole stack
       if (!e || e.held || (e.kind === 'c' && e.owner !== p.id)) return send(p, { t: 'deny', id: m.id });
       if (e.kind === 'c') { [e.x, e.y] = areaToCanon(room, e); e.from = { lx: e.lx, ly: e.ly }; }
+      gather(e);
       e.held = p.id; e.z = room.z++;
       emit(room, [e]);
       break;
@@ -307,6 +319,7 @@ function handle(ws, m) {
     case 'take': { // top card of a stack
       const pile = typeof m.pile === 'string' ? room.ents.get(m.pile) : null;
       if (!pile || pile.kind !== 'p' || pile.held) return send(p, { t: 'deny', tmp: m.tmp });
+      gather(pile);
       if (pile.cards.length === 1) {
         pile.held = p.id; pile.z = room.z++;
         send(p, { t: 'took', tmp: m.tmp, id: pile.id, k: 'p' });
@@ -321,9 +334,9 @@ function handle(ws, m) {
     }
     case 'mv': {
       if (!e || e.held !== p.id) return;
-      const x = clamp(Math.round(+m.x || 0), -1200, 1200), y = clamp(Math.round(+m.y || 0), -1200, 1200);
+      const [x, y] = clampTable(clamp(Math.round(+m.x || 0), -1200, 1200), clamp(Math.round(+m.y || 0), -1200, 1200)).map(Math.round);
       e.x = x; e.y = y;
-      const msg = JSON.stringify({ t: 'mv', id: e.id, x, y });
+      const msg = JSON.stringify(m.f ? { t: 'mv', id: e.id, x, y, f: 1 } : { t: 'mv', id: e.id, x, y }); // f: it was thrown and is sliding
       for (const q of room.players) if (q !== p && q.on && q.ws && q.ws.readyState === 1) q.ws.send(msg);
       break;
     }
@@ -338,6 +351,7 @@ function handle(ws, m) {
         if (e.held || e.cards.length < 2) return send(p, { t: 'deny', id: m.id });
         // The top card comes off the pile, keeps the way it is facing, and is laid beside it
         // (to the shuffler's right). Everything under it turns face down and gets shuffled.
+        gather(e);
         const top = e.cards.pop();
         const [tx, ty] = freeSpotBeside(room, e, p);
         const side = addPile(room, tx, ty, [top]);
@@ -347,11 +361,43 @@ function handle(ws, m) {
       } else if (e.shuf === p.id) finishShuffle(room, e);
       break;
     }
+    case 'spr': { // spread the top cards of a stack out a little so everyone can see them, or square it up
+      if (!e || e.kind !== 'p' || e.held || e.cards.length < 2) return;
+      if (e.spread) gather(e);
+      else {
+        e.spread = room.spreadN; // the number of top cards shown, everyone sees the same spread
+        e.spT = setTimeout(() => { if (room.ents.get(e.id) === e && e.spread) { gather(e); emit(room, [e]); } }, SPREAD_MS);
+      }
+      emit(room, [e]);
+      break;
+    }
+    case 'tidy': { // rearrange several cards of your own hand at once (sorting it); the order given is the new stacking order
+      if (!Array.isArray(m.c) || m.c.length > 120) return;
+      const n = room.players.length, changed = [];
+      for (const it of m.c) {
+        if (!Array.isArray(it)) continue;
+        const c = room.ents.get(it[0]);
+        if (!c || c.kind !== 'c' || c.owner !== p.id || c.held || changed.includes(c)) continue;
+        const lx = clamp(+it[1] || 0, -1100, 1100), ly = clamp(+it[2] || 0, -1100, 1100);
+        [c.lx, c.ly] = clampArea(n, Math.hypot(lx, ly), Math.atan2(-lx, ly));
+        c.z = room.z++;
+        changed.push(c);
+      }
+      if (changed.length) emit(room, changed);
+      break;
+    }
     case 'restart': restart(room, p); break;
     case 'theme': {
       if (!THEMES.includes(m.name) || room.theme === m.name) return;
       room.theme = m.name;
       for (const q of room.players) if (q.on) send(q, { t: 'th', theme: room.theme, by: p.name });
+      break;
+    }
+    case 'spreadn': { // table setting: how many top cards a spread shows (for everyone, like the theme)
+      const n = Math.round(+m.n);
+      if (!(n >= SPREAD_MIN && n <= SPREAD_MAX) || n === room.spreadN) return;
+      room.spreadN = n;
+      for (const q of room.players) if (q.on) send(q, { t: 'sn', n, by: p.name });
       break;
     }
     case 'pt': { // live pointer: where this player's mouse or finger is, relayed to everyone else

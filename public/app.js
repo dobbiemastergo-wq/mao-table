@@ -4,6 +4,7 @@
 
   // ---------- geometry (must match server.js) ----------
   const R_RIM = 1075, R_FELT = 1000, R1 = 690, R2 = 985;
+  const TABLE_MAX = 880; // furthest a card's centre may be from the middle: the whole card stays on the felt on every screen shape (matches server.js)
   const span = (n) => Math.min((2 * Math.PI / n) * 0.86, 1.4);
   const phi = (i, n) => (2 * Math.PI * i) / n;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -83,6 +84,7 @@
     }
     return {
       unlock,
+      riffleOnce: riffle,
       get muted() { return muted; },
       setMuted(m) { muted = m; store.set('mute', m ? '1' : '0'); },
       pick(v = 1) { if (ready()) burst(ctx.currentTime, 0.035, 'bandpass', 3300, 1.1, 0.09 * v); },
@@ -94,6 +96,25 @@
       deal() {
         if (!ready() || ctx.currentTime - lastDeal < 0.035) return;
         lastDeal = ctx.currentTime; burst(lastDeal, 0.05, 'bandpass', 2700, 0.9, 0.2);
+      },
+      whoosh(v = 1) { // a card skimming across the felt
+        if (!ready()) return;
+        const t = ctx.currentTime, src = ctx.createBufferSource(); src.buffer = noise;
+        const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.4;
+        f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(650, t + 0.32);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16 * v, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+        src.connect(f); f.connect(g); g.connect(out); src.start(t, Math.random() * 0.2, 0.36);
+      },
+      bounce(v = 1) { // glancing off the edge of a hand area
+        if (!ready()) return;
+        const t = ctx.currentTime;
+        burst(t, 0.03, 'bandpass', 1800, 1.2, 0.22 * v); thump(t, 0.16 * v);
+      },
+      ripple(n) { // a hand being squared up: quick little card taps
+        if (!ready()) return;
+        const t = ctx.currentTime;
+        for (let i = 0; i < Math.min(n, 12); i++) burst(t + i * 0.035, 0.03, 'bandpass', 2600 + Math.random() * 900, 1, 0.12);
       },
       shuffling(on) {
         if (on && !rifTimer) { riffle(); rifTimer = setInterval(riffle, 640); } // in step with the riffle animation
@@ -164,7 +185,10 @@
       case 'u': onUpdate(m); break;
       case 'mv': {
         const e = ents.get(m.id);
-        if (e && !e.local) { e.s.x = m.x; e.s.y = m.y; }
+        if (e && !e.local) {
+          e.s.x = m.x; e.s.y = m.y; e.rest = -1;
+          if (m.f) { if (!(e.flyUntil > now())) snd.whoosh(0.7); e.flyUntil = now() + 170; } // thrown: it leaves a trail
+        }
         break;
       }
       case 'took': onTook(m); break;
@@ -172,6 +196,10 @@
       case 'th':
         applyTheme(m.theme);
         toast(`${m.by === pById(me)?.name ? 'You' : m.by} changed the table to ${THEMES[m.theme] || m.theme}`);
+        break;
+      case 'sn':
+        applySpreadN(m.n);
+        toast(`${m.by === pById(me)?.name ? 'You' : m.by} set spreads to the top ${m.n} cards`);
         break;
       case 'deny': onDeny(m); break;
       case 'err':
@@ -235,6 +263,13 @@
     theme = t; $('game').dataset.theme = t;
     for (const b of document.querySelectorAll('#themes [data-theme]')) b.classList.toggle('cur', b.dataset.theme === t);
   }
+  // table setting: how many top cards a spread stack shows (everyone, like the theme)
+  let spreadN = 3;
+  function applySpreadN(n) {
+    spreadN = n || 3;
+    for (const b of document.querySelectorAll('#themes [data-n]')) b.classList.toggle('cur', +b.dataset.n === spreadN);
+  }
+  for (const b of document.querySelectorAll('#themes [data-n]')) b.onclick = () => { if (+b.dataset.n !== spreadN) sendMsg({ t: 'spreadn', n: +b.dataset.n }); };
   function showThemes(on) { $('themes').hidden = !on; $('themeBtn').classList.toggle('on', on); }
   $('themeBtn').onclick = () => showThemes($('themes').hidden);
   for (const b of document.querySelectorAll('#themes [data-theme]')) b.onclick = () => { if (b.dataset.theme !== theme) sendMsg({ t: 'theme', name: b.dataset.theme }); showThemes(false); };
@@ -357,6 +392,33 @@
     }
     return null;
   }
+  // Does a card lying at canonical (px, py) touch the rim or someone else's area, judged as it is
+  // drawn on this screen: by its centre and its four corners? On a narrow phone a card is big
+  // compared to the table, so its corners reach an area long before its centre does.
+  // Returns 'rim', the seat angle of the area it touches, or null.
+  function cardHits(px, py, sc, withMine) {
+    const n = players.length, half = span(n) / 2, hw = 50 * sc, hh = 70 * sc;
+    if (Math.hypot(px, py) > TABLE_MAX) return 'rim';
+    const seats = [];
+    players.forEach((q, i) => { if (withMine || q.id !== me) seats.push(phi(i, n)); });
+    const inSeat = (x, y, a, edge) => {
+      const [lx, ly] = rot(x, y, -a), r = Math.hypot(lx, ly);
+      return r > edge && Math.abs(Math.atan2(-lx, ly)) < half + 30 / Math.max(r, 1);
+    };
+    for (const a of seats) if (inSeat(px, py, a, R1 - 64)) return a;
+    const [bx, by] = canonToBase(px, py);
+    for (const [dx, dy] of [[-hw, -hh], [hw, -hh], [-hw, hh], [hw, hh]]) {
+      const [cx, cy] = baseToCanon(bx + dx, by + dy);
+      if (Math.hypot(cx, cy) > R_FELT - 8) return 'rim';
+      for (const a of seats) if (inSeat(cx, cy, a, R1 - 6)) return a;
+    }
+    return null;
+  }
+  // slide a spot towards the middle until a card there touches nothing
+  function clearSpot(x, y, sc, withMine) {
+    for (let k = 0; k < 90 && cardHits(x, y, sc, withMine) !== null; k++) { const r = Math.hypot(x, y) || 1; x -= x / r * 10; y -= y / r * 10; }
+    return [x, y];
+  }
   function mult(region) {
     if (region === me) return V.small ? 1.85 : 1.3;
     if (region) return V.small ? 0.95 : 0.88;
@@ -447,6 +509,32 @@
     a.push(`${(L * 0.22 + 1).toFixed(1)}px ${(L * 0.85 + 3).toFixed(1)}px 9px rgba(0,0,0,.45)`);
     return a.join(',');
   }
+  // A spread stack: the cards right under the top one fan out above it. The extra card layers
+  // are only created the first time a stack is spread that far.
+  function spreadPile(e) {
+    const sp = e.s.k === 'p' && e.s.sp ? e.s.sp : null, key = sp ? sp.map((v) => v || '-').join() : '';
+    if (key === (e.spKey || '')) return;
+    e.spKey = key;
+    if (!e.fan) e.fan = [];
+    const want = sp ? sp.length : 0;
+    for (let i = e.fan.length; i < want; i++) { // deeper cards go further under
+      const d = document.createElement('div'); d.className = 'sub fan'; d.style.setProperty('--k', i + 1);
+      e.el.insertBefore(d, e.thick.nextSibling); e.fan[i] = d;
+    }
+    if (want) { // a few cards fan upwards; more fan out diagonally, so each card's corner (rank and suit) stays readable
+      const big = want > 2;
+      e.el.style.setProperty('--sx', (big ? -27 : -12) + 'px');
+      e.el.style.setProperty('--st', (big ? -29 : -44) + 'px');
+      e.el.style.setProperty('--rt', (big ? -1.5 : -5) + 'deg');
+    }
+    e.fan.forEach((d, i) => {
+      const v = sp && i < sp.length ? sp[i] : undefined;
+      if (v === undefined) { d.classList.remove('open'); return; }
+      d.innerHTML = v ? faceHTML(v) : '<div class="back"></div>';
+      void d.offsetWidth; d.classList.add('open');
+    });
+    if (sp) snd.pick(0.8);
+  }
   function makeEnt(s) {
     const el = document.createElement('div');
     el.className = 'ent';
@@ -465,6 +553,7 @@
   function anim(el, cls, ms) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); clearTimeout(el['_t' + cls]); el['_t' + cls] = setTimeout(() => el.classList.remove(cls), ms); }
   function refresh(e) {
     const s = e.s;
+    e.rest = -1;
     const n = s.k === 'p' ? s.n : 1;
     const want = e.hideFace ? null : s.v;
     if (want !== e.v) {
@@ -476,10 +565,18 @@
     }
     if (n !== e.n) { e.n = n; e.thick.style.boxShadow = thickShadow(n); e.thick.style.display = n > 1 ? '' : 'none'; }
     const holder = s.h || (e.local ? me : null);
-    const cls = 'ent' + (holder ? ' held' : '') + ((s.s || e.shufLocal) ? ' shuf' : '') + (canTouch(e) ? '' : ' other');
+    const shuf = !!(s.s || e.shufLocal || e.dealRiffle);
+    if (shuf && !e.leaves) { // the cards that fall from each half during a riffle
+      e.leaves = true;
+      let h = '';
+      for (let i = 0; i < 8; i++) h += `<div class="lf ${i % 2 ? 'r' : 'l'}" style="--i:${i}"><div class="back"></div></div>`;
+      e.el.insertAdjacentHTML('beforeend', h);
+    }
+    const cls = 'ent' + (holder ? ' held' : '') + (shuf ? ' shuf' : '') + (e.hover ? ' hov' : '') + (canTouch(e) ? '' : ' other');
     if (cls !== e.cls) { e.cls = cls; e.el.className = cls; }
     const hp = holder && pById(holder);
     e.el.style.setProperty('--lc', hp ? hp.color : '#fff');
+    if (s.sp || e.spKey) spreadPile(e);
   }
   function canTouch(e) {
     const s = e.s;
@@ -487,11 +584,11 @@
     if (s.k === 'c') return s.o === me;
     return true;
   }
-  function removeEnt(e) { e.el.remove(); ents.delete(e.id); dropTag(e.id); }
+  function removeEnt(e) { if (hovered === e) hovered = null; e.el.remove(); ents.delete(e.id); dropTag(e.id); }
 
   function onSnap(m) {
     me = m.you; roomCode = m.room;
-    applyTheme(m.theme);
+    applyTheme(m.theme); applySpreadN(m.spreadN);
     cancelGesture();
     for (const e of ents.values()) e.el.remove();
     ents.clear();
@@ -500,14 +597,22 @@
     const t = now();
     let deckBase = null;
     if (m.deal) deckBase = canonToBase(m.deal.x, m.deal.y);
+    hovered = null;
     for (const s of m.ents) {
       const e = makeEnt(s);
       if (m.deal && s.d !== undefined) {
         if (s.v) { e.hideFace = true; e.v = null; setFace(e, null); }
         e.disp = { x: deckBase[0], y: deckBase[1], r: 0, sc: V.base * mult(null) };
-        e.delayUntil = t + 250 + s.d * 55;
+        e.delayUntil = t + 900 + s.d * 55; // after the deck's riffle
         e.slow = true;
         e.el.style.zIndex = 50000 + 200 - s.d;
+      }
+    }
+    if (m.deal) { // the draw pile riffles once before the deal
+      const deck = [...ents.values()].find((e) => e.s.k === 'p' && e.s.n > 1);
+      if (deck) {
+        deck.dealRiffle = true; refresh(deck); snd.riffleOnce();
+        setTimeout(() => { deck.dealRiffle = false; if (ents.has(deck.id)) refresh(deck); snd.place(0.6); }, 640);
       }
     }
     $('banner').hidden = true;
@@ -542,15 +647,15 @@
       if (into) {
         if (e.s.h && e.s.h !== me && !e.local) snd.place(0.75);
         anim(into.card, 'bump', 260);
-        e.local = null; e.s = Object.assign({}, e.s, { x: into.s.x, y: into.s.y, l: 0, h: null, k: 'c' });
-        e.dying = now() + 160; e.el.style.zIndex = 90000;
+        e.local = null; e.flight = null; e.s = Object.assign({}, e.s, { x: into.s.x, y: into.s.y, l: 0, h: null, k: 'c' });
+        e.dying = now() + 160; e.el.style.zIndex = 90000; e.rest = -1;
       } else removeEnt(e);
     }
     syncShuffleSound();
   }
 
   // ---------- frame loop: one rAF for everything, and it sleeps when nothing moves ----------
-  let lastT = now(), rafOn = false, idleFrames = 0;
+  let lastT = now(), rafOn = false, idleFrames = 0, viewEpoch = 0;
   function kick() { idleFrames = 0; if (!rafOn) { rafOn = true; lastT = now(); requestAnimationFrame(frame); } }
   let hotArea = null, nopeArea = false, targetPile = null;
   let joiningEnt = null;
@@ -565,10 +670,13 @@
   function frame(t) {
     const dt = Math.min(0.05, Math.max(0.001, (t - lastT) / 1000)); lastT = t;
     let active = animateSeats(dt) || !!gest;
-    if (areasDirty) drawAreas();
+    if (areasDirty) { drawAreas(); viewEpoch++; } // the view changed: every card needs placing again
     const kFast = 1 - Math.exp(-dt * 18), kSlow = 1 - Math.exp(-dt * 7), kRot = 1 - Math.exp(-dt * 14), kSway = 1 - Math.exp(-dt * 10);
+    let trails = false;
     for (const e of ents.values()) {
+      if (e.rest === viewEpoch) continue; // lying still and nothing about it changed: skip it
       if (e.dying) { active = true; if (t > e.dying) { removeEnt(e); continue; } }
+      if (e.flight) { active = true; flyStep(e, t); }
       const s = e.s;
       let bx, by, region;
       if (e.local) {
@@ -584,13 +692,34 @@
       if (e.el.style.display === 'none') e.el.style.display = '';
       const held = !!(s.h || e.local);
       const r = region ? seatRot(region) : (held ? 0 : jitter(e.id));
-      const sc = V.base * mult(region) * (held ? 1.08 : 1);
+      let sc = V.base * mult(region) * (held ? 1.08 : 1);
+      if (s.l && s.o === me) { e.rx = bx; e.ry = by; e.rr = r; e.rsc = sc; } // where my hand card rests, for hover hit-tests
+      if (e.hover && !held) { // lifted out of the hand a little, towards the middle of the table
+        const L = 26 * sc;
+        bx += Math.sin(r) * L; by -= Math.cos(r) * L; sc *= 1.03;
+      }
       if (!e.disp || e.snapNext) { e.disp = { x: bx, y: by, r, sc }; e.snapNext = false; e.sway = 0; }
       const d = e.disp;
       if (e.delayUntil) {
         active = true;
         if (t < e.delayUntil) { apply(e); continue; }
         e.delayUntil = 0; e.el.style.zIndex = ''; snd.deal();
+        e.dealFly = { t0: t, x: d.x, y: d.y, r: d.r, sc: d.sc, dur: 380 + Math.min(220, Math.hypot(bx - d.x, by - d.y) * 0.35) };
+      }
+      if (e.dealFly) { // a dealt card flies to its seat in a small arc, turning as it goes
+        active = true;
+        const f = e.dealFly, u = Math.min(1, (t - f.t0) / f.dur), k = 1 - Math.pow(1 - u, 3);
+        const vx = bx - f.x, vy = by - f.y, len = Math.hypot(vx, vy) || 1, arc = Math.sin(Math.PI * u) * Math.min(70, len * 0.16);
+        const side = hash(e.id) & 1 ? 1 : -1;
+        d.x = f.x + vx * k + (-vy / len) * arc * side; d.y = f.y + vy * k + (vx / len) * arc * side;
+        d.r = f.r + angDiff(f.r, r) * k + (1 - k) * 0.9 * side; d.sc = f.sc + (sc - f.sc) * k;
+        apply(e);
+        if (u >= 1) {
+          e.dealFly = null; e.slow = false;
+          d.x = bx; d.y = by; d.r = r; d.sc = sc;
+          if (e.hideFace) { e.hideFace = false; refresh(e); } // the card lands and turns over for its owner
+        }
+        continue;
       }
       const k = e.local ? 1 : (e.slow ? kSlow : kFast);
       const ox = d.x;
@@ -603,9 +732,21 @@
         e.slow = false;
         if (e.hideFace) { e.hideFace = false; refresh(e); } // dealt card lands and turns over for its owner
       }
-      if (Math.abs(bx - d.x) > 0.15 || Math.abs(by - d.y) > 0.15 || Math.abs(angDiff(d.r, r + e.sway)) > 0.002 || Math.abs(sc - d.sc) > 0.001) active = true;
+      const still = !(Math.abs(bx - d.x) > 0.15 || Math.abs(by - d.y) > 0.15 || Math.abs(angDiff(d.r, r + e.sway)) > 0.002 || Math.abs(sc - d.sc) > 0.001);
+      if (!still) active = true;
       apply(e);
+      if (still && !held && !e.flight && !e.dying && !e.slow && !e.trail && !(e.flyUntil > t)) e.rest = viewEpoch;
+      // a thrown card leaves a short streak in the thrower's colour
+      if (e.flight || e.flyUntil > t) {
+        (e.trail || (e.trail = [])).push({ x: d.x, y: d.y, t });
+        active = true;
+      }
+      if (e.trail) {
+        while (e.trail.length && t - e.trail[0].t > 190) e.trail.shift();
+        if (e.trail.length) trails = true; else e.trail = null;
+      }
     }
+    if (trails || trailsShown) drawTrails(t, trails);
     // drop preview while I drag: the stack it would join glows, my area lights up,
     // and a whole stack over a hand area shows that it isn't allowed there
     let hot = null, nope = false, tgt = null;
@@ -624,6 +765,29 @@
     if (active) idleFrames = 0; else idleFrames++;
     if (idleFrames > 20) { rafOn = false; return; }
     requestAnimationFrame(frame);
+  }
+  const trailsSvg = $('trails');
+  let trailsShown = false;
+  const trailPool = [];
+  function drawTrails(t, any) {
+    trailsShown = any;
+    let n = 0;
+    if (any) for (const e of ents.values()) {
+      const tr = e.trail; if (!tr || tr.length < 2) continue;
+      const p = pById(e.s.h || (e.local ? me : null)) || pById(me);
+      const col = p ? p.color : '#fff', w = 44 * (e.disp ? e.disp.sc : V.base);
+      for (let i = 1; i < tr.length; i++) {
+        const a = 1 - (t - tr[i].t) / 190; if (a <= 0) continue;
+        let ln = trailPool[n];
+        if (!ln) { ln = trailPool[n] = document.createElementNS('http://www.w3.org/2000/svg', 'line'); trailsSvg.appendChild(ln); }
+        ln.setAttribute('x1', tr[i - 1].x.toFixed(1)); ln.setAttribute('y1', tr[i - 1].y.toFixed(1));
+        ln.setAttribute('x2', tr[i].x.toFixed(1)); ln.setAttribute('y2', tr[i].y.toFixed(1));
+        ln.setAttribute('stroke', col); ln.setAttribute('stroke-opacity', (a * 0.7).toFixed(2)); ln.setAttribute('stroke-width', (w * a).toFixed(1));
+        ln.style.display = '';
+        n++;
+      }
+    }
+    for (let i = n; i < trailPool.length; i++) if (trailPool[i].style.display !== 'none') trailPool[i].style.display = 'none';
   }
   function apply(e) {
     const d = e.disp;
@@ -757,6 +921,35 @@
     queuePointer({ x: Math.round(cx), y: Math.round(cy) });
   }
   stage.addEventListener('pointermove', trackPointer);
+  // ---------- the hand card under the mouse rises a little ----------
+  // Found from where the cards rest (not where they are drawn), so a lifted card doesn't slip
+  // out from under the mouse and flicker.
+  let hovered = null;
+  function setHover(e) {
+    if (hovered === e) return;
+    if (hovered) { hovered.hover = false; hovered.rest = -1; if (ents.has(hovered.id)) refresh(hovered); }
+    hovered = e;
+    if (e) { e.hover = true; e.rest = -1; refresh(e); }
+    kick();
+  }
+  function handCardAt(sx, sy) {
+    const [px, py] = screenToBase(sx, sy);
+    let best = null;
+    for (const e of ents.values()) {
+      const s = e.s;
+      if (s.k !== 'c' || !s.l || s.o !== me || s.h || e.local || e.rx === undefined) continue;
+      const dx = px - e.rx, dy = py - e.ry, c = Math.cos(-e.rr), sn = Math.sin(-e.rr);
+      const lx = dx * c - dy * sn, ly = dx * sn + dy * c;
+      const top = e === hovered ? 70 + 26 : 70; // a lifted card also counts where it now sticks out
+      if (Math.abs(lx) <= 50 * e.rsc && ly <= 70 * e.rsc && ly >= -top * e.rsc && (!best || (s.z || 0) > (best.s.z || 0))) best = e;
+    }
+    return best;
+  }
+  stage.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType !== 'mouse') return;
+    setHover(gest ? null : handCardAt(ev.clientX, ev.clientY));
+  });
+  stage.addEventListener('pointerleave', () => setHover(null));
   stage.addEventListener('pointerdown', trackPointer);
   stage.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && joined) queuePointer({ off: 1 }); });
   window.addEventListener('blur', () => { if (joined) queuePointer({ off: 1 }); });
@@ -801,7 +994,7 @@
       }
       return;
     }
-    if (ent && !ent.dying && canTouch(ent) && !String(ent.id).startsWith('tmp')) {
+    if (ent && !ent.dying && !ent.flight && canTouch(ent) && !String(ent.id).startsWith('tmp')) {
       if (p.type === 'mouse' && e.button !== 0 && e.button !== 2) return;
       let mode;
       if (ent.s.k === 'c' || ent.s.n === 1) mode = 'move';
@@ -846,14 +1039,16 @@
     if (g.type === 'pending' && Math.hypot(p.x - p.x0, p.y - p.y0) > (p.type === 'touch' ? 9 : 5)) startDrag(); // moved but no move event came
     if (g.type === 'drag') dragMove();
     ptrs.delete(e.pointerId);
-    if (g.type === 'pending') { clearTimeout(g.timer); gest = null; }
+    if (g.type === 'pending') { clearTimeout(g.timer); gest = null; if (now() - p.t0 < 350) tapOn(g.ent, p); }
     else if (g.type === 'drag') endDrag();
     else if (g.type === 'shuffle') endShuffle();
     else if (g.type === 'pan') {
       gest = null;
       const t = now();
-      if (Math.hypot(p.x - p.x0, p.y - p.y0) < 8 && t - p.t0 < 300) { // double tap / click on empty table resets zoom
-        if (t - lastTapT < 350) { V.zoom = 1; clampPan(); applyZoom(); lastTapT = 0; } else lastTapT = t;
+      if (Math.hypot(p.x - p.x0, p.y - p.y0) < 8 && t - p.t0 < 300) {
+        if (areaAt(...baseToCanon(...screenToBase(p.x, p.y))) === me) tapOn(null, p, true); // my own area: tidy my hand
+        else if (t - lastTapT < 350) { V.zoom = 1; clampPan(); applyZoom(); lastTapT = 0; } // double tap on empty table resets zoom
+        else lastTapT = t;
       }
     } else if (g.type === 'pinch') {
       const rest = g.ptrs.filter((id) => id !== e.pointerId && ptrs.has(id));
@@ -866,6 +1061,7 @@
 
   function startDrag() {
     const g = gest; clearTimeout(g.timer);
+    setHover(null);
     g.type = 'drag';
     document.body.classList.add('dragging');
     snd.pick();
@@ -894,23 +1090,30 @@
   function dragMove() {
     const g = gest, e = g.ent;
     const [px, py] = screenToBase(...centroid(g.ptrs));
-    e.local = { x: px + g.off[0], y: py + g.off[1] };
+    let lx = px + g.off[0], ly = py + g.off[1];
+    const [cx0, cy0] = baseToCanon(lx, ly), r0 = Math.hypot(cx0, cy0);
+    if (r0 > TABLE_MAX) [lx, ly] = canonToBase(cx0 * TABLE_MAX / r0, cy0 * TABLE_MAX / r0); // a card can't be pulled off the table
+    e.local = { x: lx, y: ly }; e.rest = -1;
     const t = now();
+    const hist = g.hist || (g.hist = []);
+    hist.push({ x: e.local.x, y: e.local.y, t });
+    while (hist.length > 2 && t - hist[0].t > 110) hist.shift();
     if (t - lastSend > 40 && !e.id.startsWith('tmp')) {
       lastSend = t;
       const [cx, cy] = baseToCanon(e.local.x, e.local.y);
       sendMsg({ t: 'mv', id: e.id, x: Math.round(cx), y: Math.round(cy) });
     }
   }
-  function findOnto(e) {
+  function findOnto(e, tight) {
     let best = null;
+    const f = tight ? 0.3 : 0.42;
     const w = 100 * e.disp.sc, h = 140 * e.disp.sc;
     for (const o of ents.values()) {
       if (o === e || o.s.k !== 'p' || o.dying || !o.disp) continue;
       if (o.s.h && o.s.h !== me) continue;
       const dx = Math.abs(o.disp.x - e.local.x), dy = Math.abs(o.disp.y - e.local.y);
       const ow = 100 * o.disp.sc, oh = 140 * o.disp.sc;
-      if (dx < 0.42 * Math.max(w, ow) && dy < 0.42 * Math.max(h, oh) && (!best || o.s.z > best.s.z)) best = o;
+      if (dx < f * Math.max(w, ow) && dy < f * Math.max(h, oh) && (!best || o.s.z > best.s.z)) best = o;
     }
     return best;
   }
@@ -922,11 +1125,135 @@
     if (!e.local) return;
     const onto = findOnto(e);
     const [cx, cy] = baseToCanon(e.local.x, e.local.y);
-    const msg = { t: 'drop', x: Math.round(cx), y: Math.round(cy), onto: onto ? onto.id : null };
+    if (!onto && areaAt(cx, cy) !== me && throwIt(e, g.hist, cx, cy)) return;
+    let [dx, dy] = [cx, cy];
+    if (!onto) { // a card for someone else lands on the felt right in front of their area, never half on it
+      const reg = areaAt(cx, cy), stack = e.s.k === 'p' && e.s.n > 1;
+      if (!(reg === me && !stack)) [dx, dy] = clearSpot(cx, cy, V.base * mult(null), reg === me);
+    }
+    const msg = { t: 'drop', x: Math.round(dx), y: Math.round(dy), onto: onto ? onto.id : null };
     snd.place();
     if (e.id.startsWith('tmp')) e.pendingDrop = msg;
     else { msg.id = e.id; sendMsg(msg); }
   }
+  // ---------- flick to throw ----------
+  // Let go of a card while it is moving fast and it slides on across the felt, slowing down.
+  // It glances off the edges of other players' areas and off the rim, so a thrown card always
+  // ends up on the open felt (or in your own hand, or on a stack it slides onto).
+  const THROW_MIN_PX = 950, THROW_MAX = 4600, STEP = 1 / 120; // a flick: at least 950 screen pixels a second
+  function throwIt(e, hist, cx, cy) {
+    if (!hist || hist.length < 2) return false;
+    const a = hist[0], b = hist[hist.length - 1], t = now();
+    if (t - b.t > 70 || b.t - a.t < 12) return false; // the hand had stopped before letting go
+    const [ax, ay] = baseToCanon(a.x, a.y), [bx, by] = baseToCanon(b.x, b.y), dt = (b.t - a.t) / 1000;
+    if (Math.hypot(b.x - a.x, b.y - a.y) * V.zoom / dt < THROW_MIN_PX) return false;
+    let vx = (bx - ax) / dt, vy = (by - ay) / dt;
+    const sp = Math.hypot(vx, vy);
+    if (sp > THROW_MAX) { vx *= THROW_MAX / sp; vy *= THROW_MAX / sp; }
+    const f = flightPath(cx, cy, vx, vy);
+    e.flight = Object.assign(f, { t0: t, sent: 0, bi: 0 });
+    snd.whoosh();
+    kick();
+    return true;
+  }
+  function flightPath(x, y, vx, vy) {
+    const half = span(players.length) / 2;
+    const pts = [[x, y]], bounces = [];
+    const sc = V.base * mult(null) * 1.08;
+    const hits = (px, py) => cardHits(px, py, sc, false);
+    for (let i = 0; i < 400; i++) {
+      let nx = x + vx * STEP, ny = y + vy * STEP, hit = false;
+      const r = Math.hypot(nx, ny), ux = nx / (r || 1), uy = ny / (r || 1);
+      const h = hits(nx, ny), vr = vx * ux + vy * uy;
+      // already touching something (e.g. thrown from right beside it) and heading for the middle: let it slide free
+      if (h !== null && !(vr < 0 && hits(x, y) !== null)) {
+        hit = true;
+        const tx = vx - vr * ux, ty = vy - vr * uy;
+        let inward = h === 'rim';
+        if (!inward) { const [lx, ly] = rot(x, y, -h); inward = Math.abs(Math.atan2(-lx, ly)) < half; } // it was in front of the area, not beside it
+        if (inward) { // ran into the rim or the inner edge of an area: bounce back inwards
+          const k = vr > 0 ? 1.55 : 0; vx -= k * vr * ux; vy -= k * vr * uy;
+        } else { vx = vr * ux - 0.55 * tx; vy = vr * uy - 0.55 * ty; } // came in from the side: bounce sideways
+        nx = x; ny = y;
+        bounces.push(pts.length);
+      }
+      x = nx; y = ny;
+      // felt friction: a bit of drag plus a steady rub, so fast throws travel further but always stop
+      let s = Math.hypot(vx, vy);
+      const ns = Math.max(0, s * Math.exp(-2.6 * STEP) - 900 * STEP);
+      if (hit) { vx *= 0.8; vy *= 0.8; }
+      if (s > 0) { vx *= ns / s; vy *= ns / s; }
+      pts.push([x, y]);
+      if (ns < 30) break;
+    }
+    // never come to rest inside someone else's area
+    for (let k = 0; k < 90 && hits(x, y) !== null; k++) { const r = Math.hypot(x, y) || 1; x -= x / r * 10; y -= y / r * 10; pts.push([x, y]); }
+    return { pts, bounces };
+  }
+  function flyStep(e, t) {
+    const f = e.flight;
+    const pos = (t - f.t0) / 1000 / STEP;
+    const i = Math.min(f.pts.length - 1, Math.floor(pos)), j = Math.min(f.pts.length - 1, i + 1), u = pos - Math.floor(pos);
+    const x = f.pts[i][0] + (f.pts[j][0] - f.pts[i][0]) * u, y = f.pts[i][1] + (f.pts[j][1] - f.pts[i][1]) * u;
+    e.local = (([bx, by]) => ({ x: bx, y: by }))(canonToBase(x, y));
+    while (f.bi < f.bounces.length && f.bounces[f.bi] <= i) { f.bi++; snd.bounce(); }
+    if (!e.id.startsWith('tmp') && t - f.sent > 40) { f.sent = t; sendMsg({ t: 'mv', id: e.id, x: Math.round(x), y: Math.round(y), f: 1 }); }
+    if (i < f.pts.length - 1) return;
+    // landed
+    e.flight = null;
+    const [lx, ly] = f.pts[f.pts.length - 1];
+    if (e.disp) { e.disp.x = e.local.x; e.disp.y = e.local.y; }
+    const onto = e.disp ? findOnto(e, true) : null; // only when it really comes to rest on a stack
+    const msg = { t: 'drop', x: Math.round(lx), y: Math.round(ly), onto: onto ? onto.id : null };
+    snd.place(0.9);
+    if (e.id.startsWith('tmp')) e.pendingDrop = msg;
+    else { msg.id = e.id; sendMsg(msg); }
+  }
+
+  // ---------- taps: double-tap your hand to tidy it, double-tap a stack to spread its top cards ----------
+  let lastTap = { key: null, t: 0 };
+  function tapOn(ent, p, myArea) {
+    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 8) return;
+    const mineCard = ent && ent.s.k === 'c' && ent.s.l && ent.s.o === me;
+    const key = myArea || mineCard ? 'hand' : ent && ent.s.k === 'p' && ent.s.n > 1 ? ent.id : null;
+    const t = now();
+    if (!key) { lastTap = { key: null, t: 0 }; return; }
+    if (lastTap.key === key && t - lastTap.t < 380) {
+      lastTap = { key: null, t: 0 };
+      if (key === 'hand') tidyHand();
+      else sendMsg({ t: 'spr', id: key });
+    } else lastTap = { key, t };
+  }
+  const SUIT_ORDER = { S: 0, H: 1, C: 2, D: 3 }, RANK_ORDER = { A: 1, J: 11, Q: 12, K: 13 };
+  let lastTidy = null;
+  function handKey(list) { return list.map((e) => e.id + ':' + e.s.x + ',' + e.s.y + ',' + e.s.z).sort().join('|'); }
+  function tidyHand() {
+    const hand = [...ents.values()].filter((e) => e.s.k === 'c' && e.s.l && e.s.o === me && !e.s.h && !e.local && !e.flight);
+    if (!hand.length) return;
+    let items;
+    if (lastTidy && lastTidy.key && lastTidy.key === handKey(hand)) {
+      items = lastTidy.prev; lastTidy = null; // the same tidy hand again: put it back the way it was
+    } else {
+      const prev = [...hand].sort((a, b) => (a.s.z || 0) - (b.s.z || 0)).map((e) => [e.id, e.s.x, e.s.y]);
+      const val = (e) => { const v = e.s.v || ''; const r = v.slice(0, -1); return SUIT_ORDER[v.slice(-1)] * 20 + (RANK_ORDER[r] || +r || 0); };
+      const sorted = [...hand].sort((a, b) => val(a) - val(b));
+      const m = sorted.length, W = span(players.length) * 800 - 140;
+      const rows = m > 9 && W / (m - 1) < 34 ? 2 : 1;
+      items = [];
+      for (let row = 0, k0 = 0; row < rows; row++) {
+        const cnt = rows === 1 ? m : (row === 0 ? Math.ceil(m / 2) : Math.floor(m / 2));
+        const sp = Math.min(96, W / Math.max(1, cnt - 1)), ly = rows === 1 ? 830 : (row === 0 ? 790 : 880);
+        for (let k = 0; k < cnt; k++) items.push([sorted[k0 + k].id, Math.round((k - (cnt - 1) / 2) * sp), ly]);
+        k0 += cnt;
+      }
+      const t = lastTidy = { prev, key: null };
+      setTimeout(() => { if (lastTidy === t) t.key = handKey([...ents.values()].filter((e) => e.s.k === 'c' && e.s.l && e.s.o === me && !e.s.h && !e.local)); }, 700);
+    }
+    for (const [id] of items) { const e = ents.get(id); if (e) e.slow = true; }
+    sendMsg({ t: 'tidy', c: items });
+    snd.ripple(items.length);
+  }
+
   function startShuffle() {
     const g = gest; g.type = 'shuffle';
     g.ent.shufLocal = true; refresh(g.ent);
@@ -957,7 +1284,7 @@
       const pile = ents.get(m.id);
       removeEnt(e);
       if (!pile) return;
-      pile.local = e.local; pile.disp = e.disp; refresh(pile);
+      pile.local = e.local; pile.disp = e.disp; pile.flight = e.flight; refresh(pile);
       if (gest && gest.ent === e) gest.ent = pile;
       if (e.pendingDrop) { e.pendingDrop.id = pile.id; sendMsg(e.pendingDrop); }
       return;
