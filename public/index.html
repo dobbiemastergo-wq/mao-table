@@ -38,6 +38,7 @@
     </label>
     <div id="createBox">
       <button id="createBtn" class="btn primary">Create a new table</button>
+      <label class="check"><input type="checkbox" id="pubIn"> List it in the public lobby, so anyone can join</label>
       <div class="or"><span>or join a table</span></div>
       <div class="row">
         <input id="codeIn" maxlength="60" placeholder="Room code or link" autocapitalize="characters" autocomplete="off" enterkeyhint="go">
@@ -49,6 +50,11 @@
       <a href="/" class="small-link">or create your own table</a>
     </div>
     <div class="err" id="landErr" role="alert"></div>
+    <div id="lobby" hidden>
+      <div class="or"><span>public tables</span></div>
+      <ul id="lobbyList"></ul>
+      <p id="lobbyEmpty" class="lobby-empty">No public tables right now. Tick the box above when you create one, or make yours public in the table settings.</p>
+    </div>
   </div>
 </div>
 
@@ -81,7 +87,7 @@
     <button id="themeBtn" class="hbtn icon" title="Table settings" aria-label="Table settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/></svg>
     </button>
-    <button id="soundBtn" class="hbtn icon" title="Sound is on" aria-label="Sound on or off">
+    <button id="soundBtn" class="hbtn icon" title="Your settings: volume and card size" aria-label="Your settings">
       <svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
       <svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5"/></svg>
     </button>
@@ -105,6 +111,28 @@
       <button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button><button data-n="6">6</button>
       <span>cards</span>
     </div>
+    <div class="psub">Next deal <em>(used from the next Restart)</em></div>
+    <div class="setrow"><span>Decks</span>
+      <div class="counts" id="deckBtns"><button data-decks="auto" title="1 deck up to 5 players, 2 from 6">Auto</button><button data-decks="1">1</button><button data-decks="2">2</button><button data-decks="3">3</button></div>
+    </div>
+    <div class="setrow"><span>Cards each</span>
+      <div class="stepper"><button id="handMinus" aria-label="Fewer cards">&minus;</button><b id="handN">7</b><button id="handPlus" aria-label="More cards">+</button></div>
+    </div>
+    <div class="setrow"><span>Jokers</span>
+      <button class="toggle" id="jokerBtn" role="switch" aria-checked="false"><i></i></button>
+    </div>
+    <div class="psub">Public lobby</div>
+    <div class="setrow"><span>Anyone on the site can see and join this table</span>
+      <button class="toggle" id="pubBtn" role="switch" aria-checked="false"><i></i></button>
+    </div>
+  </div>
+  <div id="mine" class="popover" hidden>
+    <div class="ptitle">Your settings<span>only on this device</span></div>
+    <div class="psub">Volume</div>
+    <div class="vol"><button id="muteBtn" class="hbtn icon" aria-label="Sound on or off"><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5"/></svg></button><input type="range" id="volIn" min="0" max="100" step="5" aria-label="Volume"><b id="volOut"></b></div>
+    <div class="psub">Card size</div>
+    <div class="counts" id="sizeBtns"><button data-size="1">Normal</button><button data-size="1.15">Large</button><button data-size="1.3">Extra large</button></div>
+    <button id="leaveBtn" class="btn danger">Leave this table</button>
   </div>
   <div id="banner" hidden><span class="dotpulse"></span>Reconnecting&hellip;</div>
   <div id="toasts" aria-live="polite"></div>
@@ -112,10 +140,21 @@
   <div id="confirm" class="overlay" hidden>
     <div class="panel small">
       <h2>Restart the round?</h2>
-      <p>Every card is collected and shuffled, and everyone at the table gets 7 new cards. Players who are away lose their seat.</p>
+      <p id="restartText">Every card is collected and shuffled, and everyone at the table gets 7 new cards. Players who are away lose their seat.</p>
       <div class="row center">
         <button id="cancelRestart" class="btn">Cancel</button>
         <button id="doRestart" class="btn primary">Restart</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="ask" class="overlay" hidden>
+    <div class="panel small">
+      <h2 id="askTitle"></h2>
+      <p id="askText"></p>
+      <div class="row center">
+        <button id="askNo" class="btn">Cancel</button>
+        <button id="askYes" class="btn primary"></button>
       </div>
     </div>
   </div>
@@ -132,7 +171,7 @@
         <li><span class="g"><b class="m">Press &amp; hold</b><b class="t">Press &amp; hold</b></span><span>Shuffle a stack while you hold. The top card comes off, facing the same way.</span></li>
         <li><span class="g"><b class="m">Wheel</b><b class="t">Pinch</b></span><span>Zoom in. Double-tap empty felt to zoom out.</span></li>
       </ul>
-      <p class="hint small">Cards in your coloured area are your hand: only you see their faces and only you can touch them. Drop cards for someone else on the felt in front of their area. Everyone sees a dot where your mouse or finger is, so you can point at things.</p>
+      <p class="hint small">Cards in your coloured area are your hand: only you see their faces and only you can touch them. Drop cards for someone else on the felt in front of their area. Everyone sees a dot where your mouse or finger is, so you can point at things. Tap a greyed-out name to give that player's seat away.</p>
       <button id="helpClose" class="btn primary">Got it</button>
     </div>
   </div>

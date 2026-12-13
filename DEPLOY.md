@@ -74,7 +74,10 @@ Render (the free hosting) reads the code from GitHub. GitHub is just the storage
 | Move a whole stack | drag with the **right** mouse button | drag with **two fingers** |
 | Shuffle a stack (the top card comes off and lies next to it, facing the same way; everything under it turns face down and is shuffled) | press and **hold** the left button on it | press and **hold** one finger on it |
 | Zoom / move the view | mouse wheel, drag on empty table | pinch / drag on empty table, double-tap to reset |
-| New round (collect, shuffle, deal 7 each) | **Restart** (top right) | same |
+| New round (collect, shuffle, deal: 7 each unless changed in the palette menu) | **Restart** (top right) | same |
 | Show these controls again | **?** (top right) | same |
-| Sound on/off | speaker (top right) | same |
-| Change the table theme and how many cards a spread shows (for everyone) | palette (top right) | same |
+| Your own settings: volume, card size, leave the table | speaker (top right) | same |
+| Table settings for everyone: theme, spread size, decks, cards each, jokers, public lobby | palette (top right) | same |
+| Give an away player's seat away (their cards go under the biggest stack) | click their greyed-out name | tap it |
+| Invite friends | **Invite** copies the link | **Invite** opens the share menu (WhatsApp and so on) |
+| Join someone's public table | **Public tables** on the start page | same |

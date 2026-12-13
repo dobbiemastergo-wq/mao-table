@@ -36,6 +36,8 @@ const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
 const THEMES = ['classic', 'midnight', 'casino', 'cabin', 'neon'];
 const SPREAD_MIN = 2, SPREAD_MAX = 6; // how many top cards a spread stack shows: a table setting, 3 to start with
 const SPREAD_MS = 8000;   // and squares itself up again after 8 seconds
+const DECK_CHOICES = ['auto', 1, 2, 3]; // 'auto': 1 deck up to 5 players, 2 from 6
+const HAND_MIN = 1, HAND_MAX = 15;
 const COLORS = ['#e8553f', '#3d8fe0', '#f2c230', '#3fbf6e', '#a66ee0', '#f08a2c', '#2ec4b6', '#ff77b7', '#9bd94a', '#d9d4c7'];
 
 const span = (n) => Math.min((2 * Math.PI / n) * 0.86, 1.4);
@@ -51,10 +53,20 @@ function shuffleRange(a, from, to) { // crypto Fisher-Yates over a[from..to)
   }
   return a;
 }
-function makeDeck(decks) {
+function makeDeck(decks, jokers) {
   const out = [];
-  for (let d = 0; d < decks; d++) for (const s of SUITS) for (const r of RANKS) out.push({ s, r, up: false });
+  for (let d = 0; d < decks; d++) {
+    for (const s of SUITS) for (const r of RANKS) out.push({ s, r, up: false });
+    if (jokers) { out.push({ s: 'R', r: 'JK', up: false }); out.push({ s: 'B', r: 'JK', up: false }); }
+  }
   return shuffleRange(out, 0, out.length);
+}
+// What the next deal uses: the table's settings, with the hand size cut down if there aren't enough cards.
+function dealPlan(room, n) {
+  const decks = room.cfg.decks === 'auto' ? (n <= 5 ? 1 : 2) : room.cfg.decks;
+  const total = decks * (52 + (room.cfg.jokers ? 2 : 0));
+  const hand = Math.max(0, Math.min(room.cfg.hand, Math.floor((total - 2) / Math.max(1, n))));
+  return { decks, total, hand };
 }
 
 // ---- Rooms --------------------------------------------------------------------
@@ -66,7 +78,8 @@ function newCode() {
   return c;
 }
 function newRoom() {
-  const room = { code: newCode(), players: [], ents: new Map(), z: 1, emptySince: null, theme: 'classic', spreadN: 3 };
+  const room = { code: newCode(), players: [], ents: new Map(), z: 1, emptySince: null, theme: 'classic', spreadN: 3,
+    cfg: { decks: 'auto', hand: 7, jokers: false, pub: false } }; // table settings for the next deal, and the public lobby
   rooms.set(room.code, room);
   addPile(room, 0, 0, makeDeck(1)); // a face-down deck to start with; Restart deals
   return room;
@@ -136,10 +149,20 @@ function emit(room, ents, removed) {
 function playerList(room) { return room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, on: p.on })); }
 function broadcastPlayers(room) { for (const p of room.players) if (p.on) send(p, { t: 'pl', players: playerList(room) }); }
 function snap(room, p, extra) {
-  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, theme: room.theme, spreadN: room.spreadN, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
+  send(p, Object.assign({ t: 'snap', you: p.id, room: room.code, theme: room.theme, spreadN: room.spreadN, cfg: room.cfg, players: playerList(room), ents: [...room.ents.values()].map((e) => view(e, p.id)) }, extra || {}));
 }
 
+// Two players with the same name would be confusing: the second Sofie becomes "Sofie 2".
+function uniqueName(room, name) {
+  const taken = new Set(room.players.map((p) => p.name.toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
+  for (let k = 2; ; k++) {
+    const suffix = ' ' + k, cand = name.slice(0, 20 - suffix.length).trimEnd() + suffix;
+    if (!taken.has(cand.toLowerCase())) return cand;
+  }
+}
 function addPlayer(room, name) {
+  name = uniqueName(room, name);
   const used = new Set(room.players.map((p) => p.color));
   const p = { id: rid(), token: crypto.randomBytes(16).toString('hex'), name, color: COLORS.find((c) => !used.has(c)) || COLORS[0], ws: null, on: false };
   room.players.push(p);
@@ -172,15 +195,19 @@ function restart(room, by) {
   for (const p of room.players) if (!p.on) releaseAll(room, p);
   room.players = room.players.filter((p) => p.on);
   const n = room.players.length;
-  const deck = makeDeck(n <= 5 ? 1 : 2);
+  const plan = dealPlan(room, n);
+  const deck = makeDeck(plan.decks, room.cfg.jokers);
   room.ents.clear();
   room.z = 1;
-  const sp = Math.min(105, (span(n) * 840 - 130) / 6); // spread the hand as far as the area allows
-  let d = 0;
-  for (let k = 0; k < 7; k++) {
+  const H = plan.hand, rows = H > 9 ? 2 : 1; // a big hand is dealt in two rows
+  for (let k = 0; k < H; k++) {
+    const row = rows === 2 && k >= Math.ceil(H / 2) ? 1 : 0, inRow = rows === 2 ? (row ? Math.floor(H / 2) : Math.ceil(H / 2)) : H;
+    const kk = row ? k - Math.ceil(H / 2) : k;
+    const sp = Math.min(105, (span(n) * 840 - 130) / Math.max(1, inRow - 1)); // spread the hand as far as the area allows
+    const lx = (kk - (inRow - 1) / 2) * sp, ly = rows === 2 ? (row ? 880 : 790) : 820;
     for (let i = 0; i < n; i++) {
       const card = deck.pop();
-      const e = { kind: 'c', id: rid(), card, owner: room.players[i].id, lx: (k - 3) * sp, ly: 820, held: null, x: 0, y: 0, z: room.z++, d: d++ };
+      const e = { kind: 'c', id: rid(), card, owner: room.players[i].id, lx, ly, held: null, x: 0, y: 0, z: room.z++, d: k * n + i };
       room.ents.set(e.id, e);
     }
   }
@@ -188,7 +215,8 @@ function restart(room, by) {
   // far enough apart that the two stacks don't overlap even on a narrow phone
   addPile(room, -100, 0, deck);
   addPile(room, 100, 0, [top]);
-  for (const p of room.players) snap(room, p, { deal: { x: -100, y: 0 }, by: by ? by.name : null });
+  const info = { x: -100, y: 0, hand: H, asked: room.cfg.hand, decks: plan.decks, jokers: room.cfg.jokers };
+  for (const p of room.players) snap(room, p, { deal: info, by: by ? by.name : null, byId: by ? by.id : null });
   for (const e of room.ents.values()) delete e.d;
   broadcastPlayers(room);
 }
@@ -280,6 +308,31 @@ function releaseAll(room, p) {
   }
 }
 
+// A player leaves the table for good: their hand goes face down under the biggest stack (or becomes a
+// stack in the middle), their seat disappears and the other hands are fitted to the new seats.
+function removePlayer(room, p, by) {
+  releaseAll(room, p);
+  const hand = [...room.ents.values()].filter((e) => e.kind === 'c' && e.owner === p.id);
+  const removed = [], changed = [];
+  if (hand.length) {
+    const cards = hand.map((e) => { room.ents.delete(e.id); removed.push({ id: e.id }); e.card.up = false; return e.card; });
+    shuffleRange(cards, 0, cards.length);
+    const piles = [...room.ents.values()].filter((e) => e.kind === 'p' && !e.held);
+    const under = piles.sort((a, b) => b.cards.length - a.cards.length)[0];
+    if (under) { gather(under); under.cards.unshift(...cards); changed.push(under); }
+    else changed.push(addPile(room, 0, 0, cards));
+  }
+  const oldN = room.players.length;
+  room.players = room.players.filter((q) => q !== p);
+  if (p.ws) { const w = p.ws; p.ws = null; w.player = null; w.room = null; }
+  p.on = false;
+  if (changed.length || removed.length) emit(room, changed, removed);
+  broadcastPlayers(room);
+  refitHands(room, oldN);
+  for (const q of room.players) if (q.on) send(q, { t: 'gone', name: p.name, by: by && by !== p ? by.name : null, byId: by && by !== p ? by.id : null, cards: hand.length });
+  if (!room.players.some((q) => q.on)) room.emptySince = Date.now();
+}
+
 function handle(ws, m) {
   if (!m || typeof m.t !== 'string') return;
   if (m.t === 'hb') return;
@@ -287,6 +340,7 @@ function handle(ws, m) {
     if (ws.player) return;
     const name = cleanName(m.name) || 'Player';
     const room = newRoom();
+    room.cfg.pub = !!m.pub;
     attach(ws, room, addPlayer(room, name));
     return;
   }
@@ -391,14 +445,36 @@ function handle(ws, m) {
     case 'theme': {
       if (!THEMES.includes(m.name) || room.theme === m.name) return;
       room.theme = m.name;
-      for (const q of room.players) if (q.on) send(q, { t: 'th', theme: room.theme, by: p.name });
+      for (const q of room.players) if (q.on) send(q, { t: 'th', theme: room.theme, by: p.name, byId: p.id });
       break;
     }
     case 'spreadn': { // table setting: how many top cards a spread shows (for everyone, like the theme)
       const n = Math.round(+m.n);
       if (!(n >= SPREAD_MIN && n <= SPREAD_MAX) || n === room.spreadN) return;
       room.spreadN = n;
-      for (const q of room.players) if (q.on) send(q, { t: 'sn', n, by: p.name });
+      for (const q of room.players) if (q.on) send(q, { t: 'sn', n, by: p.name, byId: p.id });
+      break;
+    }
+    case 'cfg': { // table settings: decks, cards each, jokers (used from the next deal) and the public lobby
+      const k = m.key; let v = m.value;
+      if (k === 'decks') { if (!DECK_CHOICES.includes(v)) return; }
+      else if (k === 'hand') { v = Math.round(+v); if (!(v >= HAND_MIN && v <= HAND_MAX)) return; }
+      else if (k === 'jokers' || k === 'pub') { if (typeof v !== 'boolean') return; }
+      else return;
+      if (room.cfg[k] === v) return;
+      room.cfg[k] = v;
+      for (const q of room.players) if (q.on) send(q, { t: 'cfg', cfg: room.cfg, key: k, by: p.name, byId: p.id });
+      break;
+    }
+    case 'kick': { // take an away player's seat away (only while they are away)
+      const q = room.players.find((x) => x.id === m.pid);
+      if (!q || q.on || q === p) return;
+      removePlayer(room, q, p);
+      break;
+    }
+    case 'leave': { // leave the table for good
+      removePlayer(room, p, p);
+      try { ws.send(JSON.stringify({ t: 'left' })); } catch (_) {} // the seat is gone, so tell this socket directly
       break;
     }
     case 'pt': { // live pointer: where this player's mouse or finger is, relayed to everyone else
@@ -447,6 +523,18 @@ const server = http.createServer((req, res) => {
   let pathname;
   try { pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch (_) { res.writeHead(400); return res.end(); }
   if (pathname === '/health') { res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('ok'); }
+  if (pathname === '/api/lobby') { // public tables with someone at them, fullest first
+    const list = [];
+    for (const room of rooms.values()) {
+      if (!room.cfg.pub) continue;
+      const online = room.players.filter((p) => p.on);
+      if (!online.length) continue;
+      list.push({ code: room.code, host: online[0].name, players: room.players.length, online: online.length, max: MAX_PLAYERS });
+    }
+    list.sort((a, b) => b.online - a.online);
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(list.slice(0, 30)));
+  }
   const invite = /^\/r\/([A-Za-z0-9]{1,8})\/?$/.exec(pathname);
   if (pathname === '/' || invite) pathname = '/index.html';
   const fp = path.normalize(path.join(PUB, pathname));

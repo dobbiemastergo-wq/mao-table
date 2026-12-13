@@ -52,16 +52,16 @@
   // ---------- sound: everything is synthesised, no audio files to download ----------
   const snd = (() => {
     let ctx = null, out = null, noise = null, rifTimer = null, lastDeal = 0;
-    let muted = store.get('mute') === '1';
+    let vol = store.get('vol') !== null ? clamp(+store.get('vol') || 0, 0, 1) : (store.get('mute') === '1' ? 0 : 0.8);
     function unlock() {
       if (ctx) { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return; }
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
       try { ctx = new AC(); } catch (_) { return; }
-      out = ctx.createGain(); out.gain.value = 0.9; out.connect(ctx.destination);
+      out = ctx.createGain(); out.gain.value = 1.15 * vol; out.connect(ctx.destination);
       noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.6), ctx.sampleRate);
       const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
-    const ready = () => ctx && !muted && ctx.state === 'running';
+    const ready = () => ctx && vol > 0 && ctx.state === 'running';
     function burst(t, dur, type, freq, q, vol) { // a short shaped puff of filtered noise: paper on felt
       const src = ctx.createBufferSource(); src.buffer = noise;
       const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
@@ -85,8 +85,9 @@
     return {
       unlock,
       riffleOnce: riffle,
-      get muted() { return muted; },
-      setMuted(m) { muted = m; store.set('mute', m ? '1' : '0'); },
+      get muted() { return vol <= 0; },
+      get volume() { return vol; },
+      setVolume(v) { vol = clamp(v, 0, 1); store.set('vol', String(vol)); if (out) out.gain.value = 1.15 * vol; },
       pick(v = 1) { if (ready()) burst(ctx.currentTime, 0.035, 'bandpass', 3300, 1.1, 0.09 * v); },
       place(v = 1) {
         if (!ready()) return;
@@ -147,7 +148,7 @@
     sock.onopen = () => {
       backoff = 400;
       const tok = intent.room ? store.get('tok.' + intent.room) : null;
-      if (intent.create && !intent.room) sendMsg({ t: 'create', name: intent.name });
+      if (intent.create && !intent.room) sendMsg({ t: 'create', name: intent.name, pub: !!intent.pub });
       else sendMsg({ t: 'join', room: intent.room, token: tok, name: intent.name });
     };
     sock.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (_) { return; } onMsg(m); };
@@ -179,6 +180,7 @@
         $('roomCode').textContent = m.room; $('banner').hidden = true;
         show('game'); resize();
         if (!store.get('seenHelp')) showHelp(true);
+        stopLobby();
         break;
       case 'snap': onSnap(m); break;
       case 'pl': setPlayers(m.players); break;
@@ -195,19 +197,42 @@
       case 'pt': onPointer(m); break;
       case 'th':
         applyTheme(m.theme);
-        toast(`${m.by === pById(me)?.name ? 'You' : m.by} changed the table to ${THEMES[m.theme] || m.theme}`);
+        toast(`${m.byId === me ? 'You' : m.by} changed the table to ${THEMES[m.theme] || m.theme}`);
         break;
       case 'sn':
         applySpreadN(m.n);
-        toast(`${m.by === pById(me)?.name ? 'You' : m.by} set spreads to the top ${m.n} cards`);
+        toast(`${m.byId === me ? 'You' : m.by} set spreads to the top ${m.n} cards`);
         break;
       case 'deny': onDeny(m); break;
+      case 'cfg': {
+        applyCfg(m.cfg);
+        const who = m.byId === me ? 'You' : m.by, c = m.cfg;
+        const what = {
+          decks: () => `the next deal to use ${c.decks === 'auto' ? 'decks automatically (1 up to 5 players, 2 from 6)' : c.decks + (c.decks === 1 ? ' deck' : ' decks')}`,
+          hand: () => `the next deal to give ${c.hand} ${c.hand === 1 ? 'card' : 'cards'} each`,
+          jokers: () => `jokers ${c.jokers ? 'on' : 'off'} for the next deal`,
+          pub: () => null,
+        }[m.key]();
+        if (m.key === 'pub') toast(`${who} made this table ${c.pub ? 'public: anyone on the site can join it' : 'private again'}`);
+        else toast(`${who} set ${what}`);
+        break;
+      }
+      case 'gone':
+        toast(m.by ? `${m.byId === me ? 'You' : m.by} gave ${m.name}'s seat away` : `${m.name} left the table`);
+        break;
+      case 'left':
+        stop(); joined = false;
+        if (roomCode) store.del('tok.' + roomCode);
+        location.href = '/' + location.search;
+        break;
       case 'err':
         clearTimeout(wakeTimer);
         if (m.code === 'noroom') {
+          const wasHere = !!(intent && intent.room && store.get('tok.' + intent.room));
           if (intent && intent.room) store.del('tok.' + intent.room);
           stop();
-          message('This table no longer exists', 'The table was reset by the server, create a new room.', 'Create a new room', () => { location.href = '/' + location.search; });
+          if (wasHere || joined) message('This table no longer exists', 'Tables close when nobody has been at them for a while, or when the site is updated. Start a new one and send your friends the new link.', 'Create a new table', () => { location.href = '/' + location.search; });
+          else message(`There's no table ${intent.room}`, 'Check the code or link and try again. Codes are 5 letters and numbers, like K7MPX.', 'Back', () => { location.href = '/' + location.search; });
         } else if (m.code === 'needname') {
           stop(); landing(intent.room);
         } else if (m.code === 'full') {
@@ -234,7 +259,7 @@
     if (!n) { $('landErr').textContent = 'Please enter your name first.'; $('nameIn').focus(); return null; }
     $('landErr').textContent = ''; return n;
   }
-  $('createBtn').onclick = () => { const name = getName(); if (!name) return; intent = { create: true, name }; stopped = false; connect(); };
+  $('createBtn').onclick = () => { const name = getName(); if (!name) return; intent = { create: true, name, pub: $('pubIn').checked }; stopped = false; connect(); };
   function joinCode(code) { const name = getName(); if (!name) return; intent = { room: code, name }; stopped = false; connect(); }
   $('joinBtn').onclick = () => {
     const raw = $('codeIn').value.trim(); const mm = raw.match(/([A-Za-z0-9]{5})\/?(\?.*)?$/);
@@ -245,12 +270,50 @@
   $('nameIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') (linkCode ? $('joinRoomBtn') : $('createBtn')).click(); });
   $('joinRoomBtn').onclick = () => joinCode(linkCode);
 
+  // ---------- public lobby: tables anyone on the site can join ----------
+  let lobbyTimer = null;
+  function stopLobby() { clearTimeout(lobbyTimer); lobbyTimer = null; }
+  async function pollLobby() {
+    stopLobby();
+    if ($('landing').hidden || !$('createBox') || $('createBox').hidden) return;
+    if (!document.hidden) {
+      try {
+        const list = await (await fetch('/api/lobby', { cache: 'no-store' })).json();
+        renderLobby(list);
+      } catch (_) {}
+    }
+    lobbyTimer = setTimeout(pollLobby, 5000);
+  }
+  function renderLobby(list) {
+    $('lobby').hidden = false;
+    const ul = $('lobbyList');
+    ul.textContent = '';
+    $('lobbyEmpty').hidden = list.length > 0;
+    for (const t of list) {
+      const li = document.createElement('li');
+      const who = document.createElement('div'); who.className = 'who';
+      const b = document.createElement('b'); b.textContent = `${t.host}'s table`;
+      const sp = document.createElement('span');
+      sp.textContent = `${t.online} playing` + (t.players > t.online ? `, ${t.players - t.online} away` : '') + (t.players >= t.max ? ' · full' : '');
+      who.append(b, sp);
+      const btn = document.createElement('button'); btn.className = 'btn'; btn.textContent = 'Join';
+      btn.disabled = t.players >= t.max;
+      btn.onclick = () => joinCode(t.code);
+      li.append(who, btn); ul.appendChild(li);
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && lobbyTimer) pollLobby(); });
+
   if (linkCode && store.get('tok.' + linkCode)) { intent = { room: linkCode, name: store.get('name') || '' }; connect(); }
-  else landing(linkCode);
+  else { landing(linkCode); if (!linkCode) pollLobby(); }
 
   // ---------- HUD ----------
   $('copyBtn').onclick = async () => {
     const url = location.origin + '/r/' + roomCode;
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { // phones: straight to WhatsApp and friends
+      try { await navigator.share({ title: 'Mao table', text: 'Come sit at my Mao table', url }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; } // closed the share menu: nothing to do
+    }
     try { await navigator.clipboard.writeText(url); toast('Invite link copied'); }
     catch (_) { window.prompt('Share this link with your friends:', url); }
   };
@@ -270,13 +333,62 @@
     for (const b of document.querySelectorAll('#themes [data-n]')) b.classList.toggle('cur', +b.dataset.n === spreadN);
   }
   for (const b of document.querySelectorAll('#themes [data-n]')) b.onclick = () => { if (+b.dataset.n !== spreadN) sendMsg({ t: 'spreadn', n: +b.dataset.n }); };
-  function showThemes(on) { $('themes').hidden = !on; $('themeBtn').classList.toggle('on', on); }
+  function showThemes(on) { $('themes').hidden = !on; $('themeBtn').classList.toggle('on', on); if (on && $('mine')) { $('mine').hidden = true; $('soundBtn').classList.remove('on'); } }
   $('themeBtn').onclick = () => showThemes($('themes').hidden);
   for (const b of document.querySelectorAll('#themes [data-theme]')) b.onclick = () => { if (b.dataset.theme !== theme) sendMsg({ t: 'theme', name: b.dataset.theme }); showThemes(false); };
   document.addEventListener('pointerdown', (e) => { if (!$('themes').hidden && !e.target.closest('#themes, #themeBtn')) showThemes(false); });
-  function showSound() { $('soundBtn').classList.toggle('muted', snd.muted); $('soundBtn').title = snd.muted ? 'Sound is off' : 'Sound is on'; }
-  $('soundBtn').onclick = () => { snd.setMuted(!snd.muted); showSound(); syncShuffleSound(); if (!snd.muted) snd.place(0.8); };
+  // ---------- your settings: volume, card size, leaving ----------
+  let lastVol = snd.volume || 0.8;
+  function showSound() {
+    for (const b of [$('soundBtn'), $('muteBtn')]) b.classList.toggle('muted', snd.muted);
+    $('volIn').value = Math.round(snd.volume * 100); $('volOut').textContent = snd.muted ? 'Off' : Math.round(snd.volume * 100) + '%';
+  }
+  function showMine(on) { $('mine').hidden = !on; $('soundBtn').classList.toggle('on', on); if (on) showThemes(false); }
+  $('soundBtn').onclick = () => showMine($('mine').hidden);
+  $('volIn').oninput = () => { const v = +$('volIn').value / 100; if (v > 0) lastVol = v; snd.setVolume(v); showSound(); syncShuffleSound(); };
+  $('volIn').onchange = () => { if (!snd.muted) snd.place(0.8); };
+  $('muteBtn').onclick = () => { snd.setVolume(snd.muted ? lastVol || 0.8 : 0); showSound(); syncShuffleSound(); if (!snd.muted) snd.place(0.8); };
   showSound();
+  let cardSize = clamp(+store.get('csize') || 1, 1, 1.3);
+  function applySize() { for (const b of document.querySelectorAll('#sizeBtns [data-size]')) b.classList.toggle('cur', +b.dataset.size === cardSize); }
+  for (const b of document.querySelectorAll('#sizeBtns [data-size]')) b.onclick = () => { cardSize = +b.dataset.size; store.set('csize', String(cardSize)); applySize(); resize(); };
+  applySize();
+  document.addEventListener('pointerdown', (e) => { if (!$('mine').hidden && !e.target.closest('#mine, #soundBtn')) showMine(false); });
+
+  // a yes/no question in the middle of the screen
+  function ask(title, text, yes, onYes) {
+    showMine(false); showThemes(false);
+    $('askTitle').textContent = title; $('askText').textContent = text; $('askYes').textContent = yes;
+    $('askYes').onclick = () => { $('ask').hidden = true; onYes(); };
+    $('ask').hidden = false;
+  }
+  $('askNo').onclick = () => { $('ask').hidden = true; };
+  $('ask').addEventListener('click', (e) => { if (e.target === $('ask')) $('ask').hidden = true; });
+  $('leaveBtn').onclick = () => {
+    showMine(false);
+    ask('Leave this table?', 'Your seat is given away and your cards go face down under the biggest stack. You can come back with the link, as a new player.', 'Leave', () => sendMsg({ t: 'leave' }));
+  };
+  labelsEl.addEventListener('click', (e) => {
+    const el = e.target.closest('.seat.away'); if (!el) return;
+    const p = pById(el.dataset.pid); if (!p || p.on) return;
+    ask(`Give ${p.name}'s seat away?`, `${p.name} is away. Their cards go face down under the biggest stack and their seat disappears. If they come back, they join as a new player.`, 'Give seat away', () => sendMsg({ t: 'kick', pid: p.id }));
+  });
+
+  // ---------- table settings: the next deal and the public lobby ----------
+  let cfg = { decks: 'auto', hand: 7, jokers: false, pub: false };
+  function applyCfg(c) {
+    if (c) cfg = c;
+    for (const b of document.querySelectorAll('#deckBtns [data-decks]')) b.classList.toggle('cur', String(cfg.decks) === b.dataset.decks);
+    $('handN').textContent = cfg.hand; $('handMinus').disabled = cfg.hand <= 1; $('handPlus').disabled = cfg.hand >= 15;
+    $('jokerBtn').setAttribute('aria-checked', String(!!cfg.jokers)); $('pubBtn').setAttribute('aria-checked', String(!!cfg.pub));
+    $('restartText').textContent = `Every card is collected and shuffled, and everyone at the table gets ${cfg.hand} new ${cfg.hand === 1 ? 'card' : 'cards'}. Players who are away lose their seat.`;
+  }
+  const setCfg = (key, value) => sendMsg({ t: 'cfg', key, value });
+  for (const b of document.querySelectorAll('#deckBtns [data-decks]')) b.onclick = () => setCfg('decks', b.dataset.decks === 'auto' ? 'auto' : +b.dataset.decks);
+  $('handMinus').onclick = () => setCfg('hand', cfg.hand - 1);
+  $('handPlus').onclick = () => setCfg('hand', cfg.hand + 1);
+  $('jokerBtn').onclick = () => setCfg('jokers', !cfg.jokers);
+  $('pubBtn').onclick = () => setCfg('pub', !cfg.pub);
   const touchy = matchMedia('(pointer: coarse)').matches;
   document.body.classList.toggle('touch', touchy);
   function showHelp(on) { $('help').hidden = !on; if (!on) store.set('seenHelp', '1'); }
@@ -284,10 +396,11 @@
   $('helpClose').onclick = () => showHelp(false);
   $('help').addEventListener('click', (e) => { if (e.target === $('help')) showHelp(false); });
   $('confirm').addEventListener('click', (e) => { if (e.target === $('confirm')) $('confirm').hidden = true; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { showHelp(false); showThemes(false); $('confirm').hidden = true; } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { showHelp(false); showThemes(false); showMine(false); $('confirm').hidden = true; $('ask').hidden = true; } });
   $('cancelRestart').onclick = () => { $('confirm').hidden = true; };
   $('doRestart').onclick = () => { $('confirm').hidden = true; sendMsg({ t: 'restart' }); };
-  for (const id of ['hudL', 'hudR', 'confirm', 'help', 'themes']) $(id).addEventListener('pointerdown', (e) => e.stopPropagation());
+  for (const id of ['hudL', 'hudR', 'confirm', 'help', 'themes', 'mine', 'ask']) $(id).addEventListener('pointerdown', (e) => e.stopPropagation());
+  labelsEl.addEventListener('pointerdown', (e) => { if (e.target.closest('.seat.away')) e.stopPropagation(); });
 
   // ---------- players & seats ----------
   function setPlayers(list) {
@@ -338,6 +451,8 @@
     if (sx / sy < 0.5) sy = sx / 0.5;
     V.sx = sx; V.sy = sy; V.cx = W / 2; V.cy = H / 2 + (top * 0.3);
     V.base = Math.sqrt(sx * sy);
+    // the biggest my hand cards may be so the outermost ones still fit above the bottom edge of the screen
+    V.meMax = Math.max(0.9, (H - 6 - (V.cy + (R2 - 100) * sy)) / (70 * V.base));
     const rim = $('rim'), felt = $('felt');
     Object.assign(rim.style, { left: (V.cx - R_RIM * sx) + 'px', top: (V.cy - R_RIM * sy) + 'px', width: (2 * R_RIM * sx) + 'px', height: (2 * R_RIM * sy) + 'px' });
     Object.assign(felt.style, { left: ((R_RIM - R_FELT) * sx) + 'px', top: ((R_RIM - R_FELT) * sy) + 'px', width: (2 * R_FELT * sx) + 'px', height: (2 * R_FELT * sy) + 'px' });
@@ -420,9 +535,9 @@
     return [x, y];
   }
   function mult(region) {
-    if (region === me) return V.small ? 1.85 : 1.3;
+    if (region === me) return Math.min((V.small ? 1.85 : 1.3) * cardSize, V.meMax || 9);
     if (region) return V.small ? 0.95 : 0.88;
-    return V.small ? 1.4 : 1.08;
+    return (V.small ? 1.4 : 1.08) * cardSize;
   }
 
   // ---------- zoom & pan ----------
@@ -485,6 +600,14 @@
   const faceCache = new Map();
   function faceHTML(v) {
     let h = faceCache.get(v); if (h) return h;
+    if (v.startsWith('JK')) {
+      const red = v === 'JKR', col = 'JOKER'.split('').map((c) => `<span>${c}</span>`).join('');
+      h = `<div class="face jk${red ? ' red' : ''}"><div class="jkc">${col}</div>`
+        + `<svg class="jks" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.8l2.9 6.6 7.1.6-5.4 4.7 1.6 7-6.2-3.8-6.2 3.8 1.6-7L2 9l7.1-.6z"/><circle cx="12" cy="12.4" r="2.3" fill="#fbf9f3"/></svg>`
+        + `<div class="jkc br">${col}</div></div>`;
+      faceCache.set(v, h);
+      return h;
+    }
     const s = v.slice(-1), r = v.slice(0, -1), sym = SUIT[s];
     const red = s === 'H' || s === 'D';
     let mid;
@@ -584,11 +707,16 @@
     if (s.k === 'c') return s.o === me;
     return true;
   }
+  function lastMove(e, pid) {
+    const p = pById(pid); if (!p) return;
+    e.card.style.setProperty('--mc', p.color);
+    anim(e.card, 'lastmv', 1800);
+  }
   function removeEnt(e) { if (hovered === e) hovered = null; e.el.remove(); ents.delete(e.id); dropTag(e.id); }
 
   function onSnap(m) {
     me = m.you; roomCode = m.room;
-    applyTheme(m.theme); applySpreadN(m.spreadN);
+    applyTheme(m.theme); applySpreadN(m.spreadN); applyCfg(m.cfg);
     cancelGesture();
     for (const e of ents.values()) e.el.remove();
     ents.clear();
@@ -616,7 +744,10 @@
       }
     }
     $('banner').hidden = true;
-    if (m.deal) toast(m.by ? `${m.by === pById(me)?.name ? 'You' : m.by} dealt a new round` : 'New round dealt');
+    if (m.deal) {
+      toast(m.by ? `${m.byId === me ? 'You' : m.by} dealt a new round` : 'New round dealt');
+      if (m.deal.hand < m.deal.asked) toast(`Not enough cards for ${m.deal.asked} each, so everyone got ${m.deal.hand}`);
+    }
     syncShuffleSound();
     kick();
   }
@@ -633,6 +764,7 @@
       }
       const was = e.s.h;
       if (was !== s.h && was !== me && !e.local) { if (s.h && s.h !== me) snd.pick(0.6); else if (was && !s.h) snd.place(0.75); }
+      if (was && was !== me && !s.h && !s.l) lastMove(e, was); // someone else just put it down on the table
       if (e.local && s.h === me) { e.s = s; refresh(e); continue; } // I'm dragging it: keep my own position
       if (e.local) { e.local = null; }
       if (s.h !== me) e.shufLocal = false;
@@ -645,7 +777,7 @@
       const into = r.into && ents.get(r.into);
       if (gest && gest.ent === e) cancelGesture(true);
       if (into) {
-        if (e.s.h && e.s.h !== me && !e.local) snd.place(0.75);
+        if (e.s.h && e.s.h !== me && !e.local) { snd.place(0.75); lastMove(into, e.s.h); }
         anim(into.card, 'bump', 260);
         e.local = null; e.flight = null; e.s = Object.assign({}, e.s, { x: into.s.x, y: into.s.y, l: 0, h: null, k: 'c' });
         e.dying = now() + 160; e.el.style.zIndex = 90000; e.rest = -1;
@@ -808,6 +940,8 @@
     for (const p of players) {
       const el = document.createElement('div');
       el.className = 'lbl seat' + (p.id === me ? ' me' : '') + (p.on ? '' : ' away');
+      el.dataset.pid = p.id;
+      if (!p.on && p.id !== me) el.title = `${p.name} is away: tap to give their seat away`;
       el.style.setProperty('--pc', p.color);
       el.innerHTML = '<span class="dot"></span><span class="nm"></span>';
       el.querySelector('.nm').textContent = p.name + (p.id === me ? ' (you)' : '');
@@ -827,10 +961,11 @@
       const el = seatLbls.get(p.id), sa = seatAng.get(p.id);
       if (!el || !sa) continue;
       // my own tag sits at the left end of my area so it never covers my hand
-      const portrait = V.H > V.W;
+      const portrait = V.H > V.W, corner = p.id === me && !portrait && V.small;
       const [bx, by] = p.id === me && portrait ? canonToBase(...rot(0, R_FELT + 48, sa.cur)) // on the rim below my hand
         : canonToBase(...rot(0, R_FELT + 14, sa.cur + (p.id === me ? span(players.length) / 2 * 0.92 : 0)));
-      const [sx, sy] = baseToScreen(bx, by);
+      let [sx, sy] = baseToScreen(bx, by);
+      if (corner) { if (!el._w) placeLbl(el, 0, 0); sx = el._w / 2 + 10; sy = V.H - 20; } // a short screen: bottom-left corner, off the table
       if (!el._w) placeLbl(el, 0, 0);
       const off = sx < -20 || sx > V.W + 20 || sy < -10 || sy > V.H + 10; // seat scrolled out of view while zoomed
       if (el._off !== off) { el._off = off; el.style.visibility = off ? 'hidden' : ''; }
@@ -865,7 +1000,7 @@
     for (const id of [...tagLbls.keys()]) if (!live.has(id)) dropTag(id);
     for (const p of players) {
       const el = seatLbls.get(p.id);
-      if (el && el._on !== p.on) { el._on = p.on; el.classList.toggle('away', !p.on); el._w = 0; }
+      if (el && el._on !== p.on) { el._on = p.on; el.classList.toggle('away', !p.on); el.title = !p.on && p.id !== me ? `${p.name} is away: tap to give their seat away` : ''; el._w = 0; }
     }
     // other players' pointers glide to where their mouse or finger is; hidden while they carry a card
     let moving = false;
@@ -1235,7 +1370,7 @@
       items = lastTidy.prev; lastTidy = null; // the same tidy hand again: put it back the way it was
     } else {
       const prev = [...hand].sort((a, b) => (a.s.z || 0) - (b.s.z || 0)).map((e) => [e.id, e.s.x, e.s.y]);
-      const val = (e) => { const v = e.s.v || ''; const r = v.slice(0, -1); return SUIT_ORDER[v.slice(-1)] * 20 + (RANK_ORDER[r] || +r || 0); };
+      const val = (e) => { const v = e.s.v || ''; if (v.startsWith('JK')) return 100 + (v === 'JKR' ? 0 : 1); const r = v.slice(0, -1); return SUIT_ORDER[v.slice(-1)] * 20 + (RANK_ORDER[r] || +r || 0); };
       const sorted = [...hand].sort((a, b) => val(a) - val(b));
       const m = sorted.length, W = span(players.length) * 800 - 140;
       const rows = m > 9 && W / (m - 1) < 34 ? 2 : 1;

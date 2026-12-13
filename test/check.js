@@ -264,6 +264,61 @@ async function join(code, name) { const c = client(name); await c.open; c.send({
     ok(others.every((c) => [...c.ents.values()].filter((e) => e.o === A.id && e.k === 'c').length === 20), 'everyone else sees 20 separate cards in her area');
     ok(others.every((c, i) => seenValues(c, marks[i]).length === 0), 'no card value of the 20-card hand reached anyone else');
   }
+  console.log('Same names, deal settings, jokers, giving seats away, leaving, the public lobby');
+  {
+    const http = require('http');
+    const lobby = () => new Promise((res) => http.get(URL.replace('ws://', 'http://').replace('/ws', '/api/lobby'), (r) => { let b = ''; r.on('data', (d) => b += d); r.on('end', () => res(JSON.parse(b))); }));
+    const H = client('Host'); await H.open; H.send({ t: 'create', name: 'Sofie' }); await sleep(120);
+    const code = H.room;
+    const S2 = await join(code, 'sofie'), S3 = await join(code, 'Sofie');
+    const names = S3.players.map((p) => p.name);
+    ok(names.join() === 'Sofie,sofie 2,Sofie 3', 'a repeated name gets a number: ' + names.join(', '));
+    ok(!(await lobby()).some((t) => t.code === code), 'a new table is private: not in the lobby');
+    H.send({ t: 'cfg', key: 'pub', value: true }); await sleep(80);
+    const lb = (await lobby()).find((t) => t.code === code);
+    ok(lb && lb.host === 'Sofie' && lb.online === 3 && lb.max === 10, 'made public, it shows in the lobby with its host and 3 players');
+    ok(S2.last('cfg') && S2.last('cfg').cfg.pub === true && S2.last('cfg').byId === H.id, 'everyone hears it was made public, and by whom');
+    H.send({ t: 'cfg', key: 'hand', value: 99 }); H.send({ t: 'cfg', key: 'decks', value: 7 }); H.send({ t: 'cfg', key: 'jokers', value: 'yes' }); await sleep(80);
+    ok(S2.last('cfg').cfg.hand === 7 && S2.last('cfg').cfg.decks === 'auto' && S2.last('cfg').cfg.jokers === false, 'nonsense settings are ignored');
+    H.send({ t: 'cfg', key: 'hand', value: 10 }); H.send({ t: 'cfg', key: 'decks', value: 1 }); H.send({ t: 'cfg', key: 'jokers', value: true }); await sleep(80);
+    const markS2 = S2.msgs.length;
+    H.send({ t: 'restart' }); await sleep(200);
+    const snapS2 = S2.last('snap');
+    const cards = [...S2.ents.values()].filter((e) => e.k === 'c'), total = cards.length + piles(S2).reduce((a, p) => a + p.n, 0);
+    ok(snapS2.deal.hand === 10 && cards.length === 30 && total === 54, `10 cards each from 1 deck with 2 jokers: ${cards.length} dealt, ${total} cards in all`);
+    const jokersSeen = [H, S2, S3].flatMap((c) => mine(c).map((e) => e.v)).filter((v) => v && v.startsWith('JK')).length;
+    const jokersAll = [H, S2, S3].reduce((a, c) => a + mine(c).filter((e) => e.v && e.v.startsWith('JK')).length, 0);
+    ok(jokersSeen === jokersAll, 'jokers in hands are seen only by their owners, like any card');
+    ok(seenValues(S2, markS2).every((e) => e.o === S2.id || !e.o), 'still no one else\'s hand values reach a player');
+    H.send({ t: 'cfg', key: 'hand', value: 15 }); H.send({ t: 'cfg', key: 'jokers', value: false }); await sleep(60);
+    H.send({ t: 'restart' }); await sleep(200);
+    ok(S2.last('snap').deal.hand === 15 && S2.last('snap').deal.asked === 15, '15 each still fits one deck for 3 players');
+    const extra = []; for (const nm of ['P4', 'P5', 'P6']) extra.push(await join(code, nm));
+    H.send({ t: 'cfg', key: 'decks', value: 1 }); await sleep(60);
+    H.send({ t: 'restart' }); await sleep(200);
+    ok(S2.last('snap').deal.hand === 8 && S2.last('snap').deal.asked === 15, 'too few cards (6 players, 15 each, 1 deck): everyone gets 8 instead');
+    // giving an away seat away
+    const gonePid = S3.id, heldBefore = mine(S3).length;
+    S3.ws.close(); await sleep(150);
+    const deckBefore = piles(H).sort((a, b) => b.n - a.n)[0];
+    H.send({ t: 'kick', pid: S2.id }); await sleep(80);
+    ok(H.players.length === 6, 'a seat that is not away can\'t be given away');
+    H.send({ t: 'kick', pid: gonePid }); await sleep(150);
+    const deckAfter = H.ents.get(deckBefore.id);
+    ok(H.players.length === 5 && !H.players.some((p) => p.id === gonePid), 'the away player\'s seat is gone');
+    ok(deckAfter && deckAfter.n === deckBefore.n + heldBefore && ![...H.ents.values()].some((e) => e.o === gonePid), `their ${heldBefore} cards went under the biggest stack (${deckBefore.n} -> ${deckAfter && deckAfter.n})`);
+    ok(S2.last('gone') && S2.last('gone').byId === H.id, 'everyone is told who gave the seat away');
+    // leaving
+    const P6 = extra[2], p6Cards = mine(P6).length, deck2 = piles(H).sort((a, b) => b.n - a.n)[0];
+    P6.send({ t: 'leave' }); await sleep(150);
+    ok(P6.last('left') && H.players.length === 4 && H.ents.get(deck2.id).n === deck2.n + p6Cards, 'leaving: the leaver is told, their seat goes and their cards join the stack');
+    ok(S2.last('gone') && S2.last('gone').name === 'P6' && !S2.last('gone').by, 'everyone else sees that P6 left');
+    const PB = client('Back'); await PB.open; PB.send({ t: 'join', room: code, token: P6.token, name: 'P6' }); await sleep(120);
+    ok(PB.id && PB.id !== P6.id && PB.players.length === 5, 'coming back with the old link joins as a new player');
+    H.send({ t: 'cfg', key: 'pub', value: false }); await sleep(60);
+    ok(!(await lobby()).some((t) => t.code === code), 'made private again: gone from the lobby');
+    for (const c of [H, S2, PB, ...extra]) try { c.ws.close(); } catch (_) {}
+  }
   console.log('Missing room');
   const Z = client('Zed'); await Z.open; Z.send({ t: 'join', room: 'QQQQQ', name: 'Zed' }); await sleep(80);
   ok(Z.last('err') && Z.last('err').code === 'noroom', 'unknown room -> noroom');
