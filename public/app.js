@@ -518,7 +518,7 @@
     if (!e.fan) e.fan = [];
     const want = sp ? sp.length : 0;
     for (let i = e.fan.length; i < want; i++) { // deeper cards go further under
-      const d = document.createElement('div'); d.className = 'sub fan'; d.style.setProperty('--k', i + 1);
+      const d = document.createElement('div'); d.className = 'fanc fan'; d.style.setProperty('--k', i + 1);
       e.el.insertBefore(d, e.thick.nextSibling); e.fan[i] = d;
     }
     if (want) { // a few cards fan upwards; more fan out diagonally, so each card's corner (rank and suit) stays readable

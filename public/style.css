@@ -218,14 +218,14 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .ch i { font-style: normal; font-size: 12px; line-height: 1; }
 
 /* a stack's spread-out top cards */
-.sub { position: absolute; inset: 0; border-radius: 9px; pointer-events: none; background: #fbf9f3; }
-.sub .face { display: block; }
-.sub.fan {
+.fanc { position: absolute; inset: 0; border-radius: 9px; pointer-events: none; background: #fbf9f3; }
+.fanc .face { display: block; }
+.fanc.fan {
   opacity: 0; transform: none; box-shadow: 0 1px 1.5px rgba(0, 0, 0, .45), 0 3px 7px rgba(0, 0, 0, .2);
   transition: transform .28s cubic-bezier(.3, 1.4, .5, 1), opacity .2s ease;
 }
-.sub.fan.open { opacity: 1; transform: translate(calc(var(--k) * var(--sx, -12px)), calc(var(--k) * var(--st, -44px))) rotate(calc(var(--k) * var(--rt, -5deg))); }
-.ent.held .sub.fan, .ent.shuf .sub.fan { opacity: 0; transform: none; }
+.fanc.fan.open { opacity: 1; transform: translate(calc(var(--k) * var(--sx, -12px)), calc(var(--k) * var(--st, -44px))) rotate(calc(var(--k) * var(--rt, -5deg))); }
+.ent.held .fanc.fan, .ent.shuf .fanc.fan { opacity: 0; transform: none; }
 
 /* hold-to-shuffle: a real riffle. The stack splits into two halves that tilt apart, the cards
    fall from both halves in turn onto the middle, then the halves are pushed back together.
